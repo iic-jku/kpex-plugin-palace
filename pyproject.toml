@@ -1,6 +1,6 @@
 [project]
 name = "kpex-plugin-palace"
-version = "0.3.0"
+version = "0.4.0"
 description = "Palace electrostatic input from KPEX PEX25D scenes: capacitance matrices by FEM"
 authors = [{ name = "Martin Köhler", email = "info@martinjankoehler.com" }]
 license = "GPL-3.0-or-later"
@@ -14,7 +14,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    "kpex>=0.12.0,<1",
+    "kpex>=0.14.0,<1",
     "kpex-plugin-gmsh>=0.3.0,<0.4",
 ]
 
@@ -24,13 +24,31 @@ repository = "https://github.com/iic-jku/kpex-plugin-palace"
 [project.entry-points."klayout_pex.exporters.v1"]
 palace = "klayout_pex_plugins.palace:create_exporter"
 
+[project.entry-points."kpex.calibration_backends.v1"]
+palace = "klayout_pex_plugins.palace.calibration:create_calibration_backend"
+
+[project.entry-points."kpex.protobuf_messages.v1"]
+"kpex.palace.CalibrationControls" = "klayout_pex_plugins.palace.protobuf.calibration_pb2:CalibrationControls"
+"kpex.palace.CalibrationStatistics" = "klayout_pex_plugins.palace.protobuf.calibration_pb2:CalibrationStatistics"
+
 [tool.poetry]
 packages = [{ include = "klayout_pex_plugins/palace", from = "src" }]
+include = [
+    { path = "protos", format = "sdist" },
+    { path = "scripts/generate_protobuf.py", format = "sdist" },
+]
+
+# Use the reviewed core API until 0.14.0 is published. Replace this development
+# source and refresh the lock from PyPI before merging the plugin release.
+# Published wheel metadata uses the version constraint in project.dependencies.
+[tool.poetry.dependencies]
+kpex = { path = "../kpex", develop = true }
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"
 allure-pytest = ">=2.13.5"
 coverage = ">=7.6.8"
+grpcio-tools = ">=1.81,<1.82"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

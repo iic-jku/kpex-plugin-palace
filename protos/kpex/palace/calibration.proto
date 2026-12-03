@@ -1,0 +1,60 @@
+// --------------------------------------------------------------------------------
+// SPDX-FileCopyrightText: 2026 Martin Jan Köhler and Harald Pretl
+// Johannes Kepler University, Institute for Integrated Circuits.
+//
+// This file is part of kpex-plugin-palace
+// (see https://github.com/iic-jku/kpex-plugin-palace).
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <http://www.gnu.org/licenses/>.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// --------------------------------------------------------------------------------
+syntax = "proto3";
+package kpex.palace;
+
+import "kpex/result/capacitance_matrix.proto";
+
+// Palace numerical controls. Shared scheduling controls remain in core.
+message CalibrationControls {
+    // Positive mesh lengths in micrometers. Both are reduced together when
+    // varying mesh_scale; their ratio stays fixed during mesh refinement.
+    double mesh_size_edge_um = 1;
+    double mesh_size_max_um = 10;
+    double mesh_scale = 20;
+    uint32 polynomial_order = 30;
+    kpex.result.ElectrostaticBoundaryConditions.OuterBoundary outer_boundary = 40;
+    double linear_solver_tolerance = 50;
+    uint32 linear_solver_max_iterations = 60;
+}
+
+message CalibrationStatistics {
+    optional uint64 mesh_nodes = 1;
+    optional uint64 mesh_tetrahedra = 10;
+    optional uint64 degrees_of_freedom = 20;
+}
+
+// Hashed along with the native input files. Mapping is produced by meshing,
+// never reconstructed from matrix positions or alphabetical conductor names.
+message CalibrationInput {
+    message Terminal {
+        uint32 index = 1;
+        string conductor_id = 10;
+    }
+    repeated Terminal terminals = 1;
+    CalibrationStatistics mesh_statistics = 10;
+    kpex.result.ElectrostaticBoundaryConditions.OuterBoundary outer_boundary = 20;
+    // Directed surface charge is enabled only with verified outward normals.
+    bool surface_charge = 30;
+    // Immutable receipt of controls used to generate this mesh and native deck.
+    CalibrationControls controls = 40;
+}
