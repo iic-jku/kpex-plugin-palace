@@ -48,6 +48,46 @@ The mesh options of kpex-plugin-gmsh, plus:
 
 Pass them with `pex25d export --option NAME=VALUE` or `options={...}` in Python.
 
+## Calibration backend
+
+The calibration backend is being prepared alongside KPEX's external-backend API.
+It runs electrostatic cases, retains native evidence, and supports offline collection:
+
+```bash
+kpex calibrate solve --manifest patterns/manifest.json \
+  --solver palace --solver-options palace-controls.pb.json \
+  --jobs 1 --threads-per-job 1 --out-dir palace-run
+kpex calibrate collect --manifest palace-run/manifest.json \
+  --out-dir palace-collected
+```
+
+`palace-controls.pb.json` is a complete `kpex.palace.CalibrationControls` message:
+
+```json
+{
+  "mesh_size_edge_um": 1,
+  "mesh_size_max_um": 4,
+  "mesh_scale": 1,
+  "polynomial_order": 1,
+  "outer_boundary": "ZERO_NORMAL_FLUX",
+  "linear_solver_tolerance": 1e-8,
+  "linear_solver_max_iterations": 200
+}
+```
+
+- `--solver-exe PATH` selects a particular Palace executable
+- `mesh_scale` multiplies both initial mesh lengths, retaining their ratio
+- `GROUND` fixes the exterior at zero potential; `ZERO_NORMAL_FLUX` prevents flux through it
+- Field-energy matrices are symmetric by construction, so their symmetry does not independently establish reciprocity
+- Rectangular conductor prisms also receive directed surface-charge measurements, normalized by each recorded excitation voltage
+- Unsupported flux orientations retain energy-only data, which cannot pass qualification without surface-charge evidence
+- The collector does not repair signs or average directed entries
+- Numerical qualification checks the linear tolerance, mesh refinement and physical domain margin separately
+
+Run exploratory solves under a verified hard memory limit with swap disabled.
+Scheduling flags do not impose a memory limit. A completed solve is not a qualified
+reference, and numerical agreement alone does not establish agreement with silicon.
+
 ## Migration
 
 Moving from `klayout-pex-plugin-palace`? Install the renamed plugins in a fresh
@@ -55,7 +95,7 @@ environment with `kpex>=0.12.0` to avoid registering the same exporters twice.
 
 ## Requirements
 
-- `kpex>=0.12.0,<1` (plugin API `v1` is provisional)
+- `kpex>=0.14.0,<1` (plugin API `v1` is provisional)
 - `kpex-plugin-gmsh>=0.3.0,<0.4`
 
 ## Development
@@ -64,6 +104,16 @@ environment with `kpex>=0.12.0` to avoid registering the same exporters twice.
 poetry install
 poetry run pytest # runs Palace too, if it is on PATH
 ```
+
+Regenerate plugin-owned messages after changing `protos/kpex/palace/calibration.proto`:
+
+```bash
+python -m pip install 'grpcio-tools>=1.81,<1.82'
+python scripts/generate_protobuf.py --core-protos ../kpex/protos
+```
+
+The generated Python module is committed so an installed plugin can read saved
+results without a compiler. Core's protobuf sources are used only during generation.
 
 ## Acknowledgements
 

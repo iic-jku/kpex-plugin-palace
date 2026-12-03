@@ -22,13 +22,24 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Palace electrostatic decks from PEX25D scenes: the KPEX exporter ``palace``."""
+"""Palace scene export and calibration; geometry dependencies load on export."""
 
-from .exporter import PalaceExporterOptions, PalaceSceneExporter, palace_config
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .exporter import PalaceExporterOptions, PalaceSceneExporter
 
 
-def create_exporter() -> PalaceSceneExporter:
+def create_exporter() -> 'PalaceSceneExporter':
+    from .exporter import PalaceSceneExporter
     return PalaceSceneExporter()
+
+
+def __getattr__(name: str) -> Any:
+    if name in ('PalaceExporterOptions', 'PalaceSceneExporter', 'palace_config'):
+        from . import exporter
+        return getattr(exporter, name)
+    raise AttributeError(f'{__name__} has no attribute {name!r}')
 
 
 __all__ = ['PalaceExporterOptions', 'PalaceSceneExporter', 'create_exporter', 'palace_config']
