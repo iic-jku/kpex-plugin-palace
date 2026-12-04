@@ -31,11 +31,11 @@ import re
 import shlex
 import shutil
 import subprocess
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 from kpex.plugin_api.v1.calibration import CalibrationError
 from kpex.plugin_api.v1.calibration_artifacts import sha256_file, write_message
-from kpex.plugin_api.v1 import require_scene_capabilities, scene_solids, solver_body_names, SolidKind
+from kpex.plugin_api.v1 import ExportError, require_scene_capabilities
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity, SolverArtifactRole as Role
@@ -87,39 +87,6 @@ def solver_identity(executable: str) -> SolverIdentity:
                           operating_system_release=platform.release())
 
 
-def _flux_centers(scene: PEX25DScene) -> Dict[str, List[float]]:
-    """Outward normal orientation for single rectangular prisms only.
-
-    A bounding-box centroid is not an interior point for arbitrary concave or
-    disconnected conductors. Such scenes still get energy matrices, without
-    silently claiming that their surface charge was measured with valid normals.
-    """
-    solids = scene_solids(scene, field_margin_um=0)
-    names = solver_body_names(scene)
-    centers = {}
-    for solid in solids.solids:
-        match solid.kind:
-            case SolidKind.DIELECTRIC:
-                continue
-            case SolidKind.GROUND_PLANE | SolidKind.CONDUCTOR:
-                pass
-            case _:
-                raise NotImplementedError(f'Palace flux orientation for solid kind {solid.kind}')
-        label = names[solid.body]
-        if label in centers or len(solid.prisms) != 1:
-            return {}
-        prism = solid.prisms[0]
-        polygons = list(prism.region.each())
-        if len(polygons) != 1 or not polygons[0].is_box():
-            return {}
-        box = polygons[0].bbox()
-        scale = float(solids.grid_um)
-        centers[label] = [(box.left + box.right) * scale / 2,
-                          (box.bottom + box.top) * scale / 2,
-                          (prism.zlow + prism.zhigh) * scale / 2]
-    return centers
-
-
 def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOptions,
                  case: CalibrationRunCase) -> Tuple[List[Path], Path]:
     from klayout_pex_plugins.gmsh import write_mesh
@@ -131,8 +98,13 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
                                     outer_boundary='ground' if options.outer_boundary == Boundary.GROUND else 'zero_charge',
                                     linear_tol=options.linear_solver_tolerance,
                                     linear_max_iterations=options.linear_solver_max_iterations)
-    centers = _flux_centers(scene)
-    mesh = write_mesh(scene, settings, str(directory))
+    from .surfaces import rectangular_bounds, partition_requests, record_surfaces, flux_configuration
+    bounds = rectangular_bounds(scene)
+    try:
+        partitions = partition_requests(bounds, options.enclosing_surfaces)
+        mesh = write_mesh(scene, settings, str(directory), box_partitions=partitions)
+    except ExportError as exc:
+        raise CalibrationError(f'Cannot mesh Palace integration surfaces: {exc}') from exc
     config = palace_config(mesh, settings)
     config['Problem']['Output'] = '../postpro'
     metadata = CalibrationInput(outer_boundary=options.outer_boundary,
@@ -141,11 +113,10 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
     metadata.mesh_statistics.mesh_tetrahedra = mesh.tetrahedron_count
     for group in mesh.terminals:
         metadata.terminals.add(index=group.tag, conductor_id=group.name)
-    metadata.surface_charge = bool(centers) and set(centers) == {group.name for group in mesh.terminals}
-    if metadata.surface_charge:
-        config['Boundaries']['Postprocessing'] = {'SurfaceFlux': [
-            {'Index': group.tag, 'Attributes': [group.tag], 'Type': 'Electric', 'Center': centers[group.name]}
-            for group in mesh.terminals]}
+    record_surfaces(metadata, mesh, bounds, options.enclosing_surfaces, partitions)
+    fluxes = flux_configuration(metadata)
+    if fluxes:
+        config['Boundaries']['Postprocessing'] = {'SurfaceFlux': fluxes}
     config_path = directory / 'config.json'
     config_path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     metadata_path = write_message(directory / 'calibration-input.pb.json', metadata)

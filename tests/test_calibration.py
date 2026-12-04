@@ -41,7 +41,7 @@ from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCaseResult, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationRunManifest
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation as Derivation, ElectrostaticBoundaryConditions as Boundary
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole as Role
-from klayout_pex_plugins.palace.options import PalaceSolveOptions, options_message, options_from_message
+from klayout_pex_plugins.palace.options import EnclosingSurfaceOptions, PalaceSolveOptions, options_message, options_from_message
 from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
 from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationInput
 from .native_reports import reports
@@ -67,7 +67,11 @@ def evidence(tmp_path: Path):
     metadata = CalibrationInput(outer_boundary=Boundary.ZERO_NORMAL_FLUX, surface_charge=True,
                                 controls=controls_message(options_message(PalaceSolveOptions()).solver_controls))
     for tag, name in ((2, 'A'), (5, 'B'), (9, 'subs')):
-        metadata.terminals.add(index=tag, conductor_id=name)
+        terminal = metadata.terminals.add(index=tag, conductor_id=name)
+        terminal.lower_bound.CopyFrom(CalibrationInput.PointUm(x=-.5, y=-.5, z=tag-.5))
+        terminal.upper_bound.CopyFrom(CalibrationInput.PointUm(x=.5, y=.5, z=tag+.5))
+        metadata.flux_surfaces.add(index=tag, terminal_index=tag, boundary_attribute=tag,
+                                  orientation_center=CalibrationInput.PointUm(z=tag))
     metadata.mesh_statistics.mesh_nodes = 4
     metadata.mesh_statistics.mesh_tetrahedra = 1
     saved = write_message(directory / 'calibration-input.pb.json', metadata)
@@ -157,7 +161,8 @@ def test_options_roundtrip_and_registered_backend():
 
 def test_cold_saved_options_load_without_mesher(tmp_path: Path):
     path = tmp_path / 'manifest.pb.json'
-    write_message(path, CalibrationRunManifest(options=options_message(PalaceSolveOptions())))
+    write_message(path, CalibrationRunManifest(options=options_message(PalaceSolveOptions(
+        enclosing_surfaces=(EnclosingSurfaceOptions('A', .1, .1, .1),)))))
     code = """
 import sys
 from pathlib import Path
@@ -260,6 +265,7 @@ def test_unsupported_flux_geometry_keeps_energy_evidence_only(evidence):
     metadata_path = root / 'cases/example/inputs/calibration-input.pb.json'
     metadata = read_message(metadata_path, CalibrationInput())
     metadata.surface_charge = False
+    metadata.ClearField('flux_surfaces')
     write_message(metadata_path, metadata, replace=True)
     primary = root / case.primary_input_path
     config = json.loads(primary.read_text(encoding='utf-8'))
@@ -269,3 +275,82 @@ def test_unsupported_flux_geometry_keeps_energy_evidence_only(evidence):
     assert record.status == CalibrationCaseResult.COLLECTED
     assert [item.derivation for item in record.evaluations] == [Derivation.FIELD_ENERGY]
     assert 'Surface charge is unavailable' in record.diagnostics[0]
+
+
+@pytest.fixture
+def enclosed_evidence(evidence):
+    """Independent selected/diagnostic mapping, without running a mesh per mutation."""
+    from klayout_pex_plugins.palace.surfaces import flux_configuration
+    root, case, checkpoint, pattern = evidence
+    path = root / 'cases/example/inputs/calibration-input.pb.json'
+    metadata = read_message(path, CalibrationInput())
+    metadata.controls.enclosing_surfaces.add(conductor_id='A', lateral_clearance_um=.1,
+                                            below_clearance_um=.1, above_clearance_um=.1)
+    metadata.direct_flux_surfaces.extend(metadata.flux_surfaces)
+    metadata.direct_flux_surfaces[0].index = 20
+    selected = metadata.flux_surfaces[0]
+    selected.boundary_attribute = 20
+    selected.lower_bound.CopyFrom(CalibrationInput.PointUm(x=-.6, y=-.6, z=1.4))
+    selected.upper_bound.CopyFrom(CalibrationInput.PointUm(x=.6, y=.6, z=2.6))
+    write_message(path, metadata, replace=True)
+    primary = root / case.primary_input_path
+    config = json.loads(primary.read_text(encoding='utf-8'))
+    config['Boundaries']['Postprocessing']['SurfaceFlux'] = flux_configuration(metadata)
+    primary.write_text(json.dumps(config), encoding='utf-8')
+    flux = root / 'cases/example/postpro/surface-F.csv'
+    lines = flux.read_text(encoding='utf-8').splitlines()
+    lines[0] += ', Φ_elec[20] (C)'
+    # Deliberately different diagnostics must never enter the selected matrix.
+    lines[1:] = [line + ', 99e-15' for line in lines[1:]]
+    flux.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return evidence
+
+
+def test_collect_selected_surface_preserves_direct_diagnostics(enclosed_evidence):
+    result = collect(enclosed_evidence)
+    assert result.status == CalibrationCaseResult.COLLECTED, result.diagnostics
+    assert result.evaluations[1].native_matrix.rows[0].values[2] == pytest.approx(-1.2e-15, rel=1e-14, abs=0)
+    assert 'direct conductor-surface diagnostics' in result.diagnostics[0]
+    root, case, checkpoint, pattern = enclosed_evidence
+    PalaceCalibrationBackend().verify_result(case, checkpoint, pattern, root, result, 'v-test')
+
+
+@pytest.mark.parametrize('defect', ['clearance', 'center', 'attribute', 'shared-attribute',
+                                  'missing-diagnostic', 'diagnostic-index', 'bounds'])
+def test_enclosing_receipt_cannot_relabel_native_evidence(enclosed_evidence, defect: str):
+    root, case, checkpoint, pattern = enclosed_evidence
+    path = root / 'cases/example/inputs/calibration-input.pb.json'
+    metadata = read_message(path, CalibrationInput())
+    if defect == 'clearance':
+        metadata.controls.enclosing_surfaces[0].above_clearance_um *= 2
+    elif defect == 'center':
+        metadata.flux_surfaces[0].orientation_center.z += .01
+    elif defect == 'attribute':
+        metadata.flux_surfaces[0].boundary_attribute = 2
+    elif defect == 'shared-attribute':
+        metadata.flux_surfaces[1].boundary_attribute = 20
+    elif defect == 'missing-diagnostic':
+        del metadata.direct_flux_surfaces[0]
+    elif defect == 'diagnostic-index':
+        metadata.direct_flux_surfaces[0].index = 5
+    else:
+        metadata.terminals[0].ClearField('lower_bound')
+    write_message(path, metadata, replace=True)
+    result = collect(enclosed_evidence)
+    assert result.status == CalibrationCaseResult.INVALID_RESULT
+    assert not result.evaluations
+
+
+def test_enclosing_clearances_remain_fixed_in_mesh_refinement(enclosed_evidence):
+    from types import SimpleNamespace
+    from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
+    from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
+    root, case, checkpoint, pattern = enclosed_evidence
+    receipt = read_message(root / 'cases/example/inputs/calibration-input.pb.json', CalibrationInput())
+    options = options_message(PalaceSolveOptions())
+    options.solver_controls.Pack(receipt.controls)
+    run = SimpleNamespace(manifest=CalibrationRunManifest(options=options, cases=[case]), root=root,
+                          collection=SimpleNamespace(run_manifest=SimpleNamespace(path='manifest.json')))
+    measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene())
+    fixed = PalaceCalibrationBackend().refinement_controls(measurement, Axis.INITIAL_MESH_SIZE).fixed
+    assert controls_message(fixed.solver_controls).enclosing_surfaces == receipt.controls.enclosing_surfaces

@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "kpex>=0.14.0,<1",
-    "kpex-plugin-gmsh>=0.3.0,<0.4",
+    "kpex-plugin-gmsh>=0.3.1,<0.4",
 ]
 
 [project.urls]
@@ -43,6 +43,7 @@ include = [
 # Published wheel metadata uses the version constraint in project.dependencies.
 [tool.poetry.dependencies]
 kpex = { path = "../kpex", develop = true }
+kpex-plugin-gmsh = { path = "../kpex-plugin-gmsh", develop = true }
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"
@@ -52,6 +53,7 @@ grpcio-tools = ">=1.81,<1.82"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: real field-solver simulation"]
 
 [build-system]
 requires = ["poetry-core>=2.0"]

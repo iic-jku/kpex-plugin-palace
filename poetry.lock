@@ -975,19 +975,21 @@ url = "../kpex"
 
 [[package]]
 name = "kpex-plugin-gmsh"
-version = "0.3.0"
+version = "0.3.1"
 description = "gmsh volume meshes of KPEX PEX25D scenes, for FEM solvers"
 optional = false
-python-versions = "<4.0,>=3.12"
+python-versions = ">=3.12,<4.0"
 groups = ["main"]
-files = [
-    {file = "kpex_plugin_gmsh-0.3.0-py3-none-any.whl", hash = "sha256:b9fe98c90414f326c534b3e7d1e5495b87ea5f3f39e751fa02970cf44c828c2e"},
-    {file = "kpex_plugin_gmsh-0.3.0.tar.gz", hash = "sha256:8d2290ccb15ec3da39c20a3d6fddaa52133e39e88714d563bbaa5050e25f9073"},
-]
+files = []
+develop = true
 
 [package.dependencies]
 gmsh = ">=4.12"
 kpex = ">=0.12.0,<1"
+
+[package.source]
+type = "directory"
+url = "../kpex-plugin-gmsh"
 
 [[package]]
 name = "markdown-it-py"
@@ -1600,4 +1602,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "f651f7d00d0efced563d3adc07293d9d7f26555feed7ad6ba8c55a32615b81fc"
+content-hash = "6a7ed4ca15cab16e419f1ed59348d352c68a37610fc6e4c4cd4ed072dd242365"
