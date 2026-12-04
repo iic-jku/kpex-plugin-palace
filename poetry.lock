@@ -954,10 +954,12 @@ name = "kpex"
 version = "0.14.0"
 description = "Parasitic Extraction Tool for KLayout"
 optional = false
-python-versions = ">=3.12,<4.0"
+python-versions = "<4.0,>=3.12"
 groups = ["main"]
-files = []
-develop = true
+files = [
+    {file = "kpex-0.14.0-py3-none-any.whl", hash = "sha256:f5238e459cba2b894884fe668d08e7f3d005927c9df4ce8db6119094ded96d86"},
+    {file = "kpex-0.14.0.tar.gz", hash = "sha256:2fd9892a2bd14b19321f3837a8b31e8c4191a834ec5a2275de32e45f56c4a0ea"},
+]
 
 [package.dependencies]
 cairosvg = ">=2.7.1"
@@ -969,27 +971,21 @@ rich = ">=13.9.4"
 rich-argparse = ">=1.6.0"
 scipy = ">=1.14"
 
-[package.source]
-type = "directory"
-url = "../kpex"
-
 [[package]]
 name = "kpex-plugin-gmsh"
 version = "0.3.1"
 description = "gmsh volume meshes of KPEX PEX25D scenes, for FEM solvers"
 optional = false
-python-versions = ">=3.12,<4.0"
+python-versions = "<4.0,>=3.12"
 groups = ["main"]
-files = []
-develop = true
+files = [
+    {file = "kpex_plugin_gmsh-0.3.1-py3-none-any.whl", hash = "sha256:534abb2a966355ed583b694a971de9491cf910b0b21d58eaa24351b66347a376"},
+    {file = "kpex_plugin_gmsh-0.3.1.tar.gz", hash = "sha256:69a79a7e7225bf6da64e0acc6c0a20927316274295897f300ab123132da9ebad"},
+]
 
 [package.dependencies]
 gmsh = ">=4.12"
 kpex = ">=0.12.0,<1"
-
-[package.source]
-type = "directory"
-url = "../kpex-plugin-gmsh"
 
 [[package]]
 name = "markdown-it-py"
@@ -1602,4 +1598,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "6a7ed4ca15cab16e419f1ed59348d352c68a37610fc6e4c4cd4ed072dd242365"
+content-hash = "42e43839da86d2cd974b79e6eee1fdfbd56845a13467b90e0e9ece1ce7a6a3bc"

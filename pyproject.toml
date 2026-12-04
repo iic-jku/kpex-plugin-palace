@@ -38,13 +38,6 @@ include = [
     { path = "scripts/generate_protobuf.py", format = "sdist" },
 ]
 
-# Use the reviewed core API until 0.14.0 is published. Replace this development
-# source and refresh the lock from PyPI before merging the plugin release.
-# Published wheel metadata uses the version constraint in project.dependencies.
-[tool.poetry.dependencies]
-kpex = { path = "../kpex", develop = true }
-kpex-plugin-gmsh = { path = "../kpex-plugin-gmsh", develop = true }
-
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"
 allure-pytest = ">=2.13.5"
