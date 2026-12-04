@@ -24,6 +24,16 @@ package kpex.palace;
 
 import "kpex/result/capacitance_matrix.proto";
 
+// Rectangular closed integration surface outside one rectangular conductor.
+// Clearances are strictly positive physical lengths, independent of mesh_scale.
+// Unlisted terminals retain direct conductor-surface integration.
+message EnclosingSurface {
+    string conductor_id = 1;
+    double lateral_clearance_um = 10;
+    double below_clearance_um = 20;
+    double above_clearance_um = 30;
+}
+
 // Palace numerical controls. Shared scheduling controls remain in core.
 message CalibrationControls {
     // Positive mesh lengths in micrometers. Both are reduced together when
@@ -35,6 +45,7 @@ message CalibrationControls {
     kpex.result.ElectrostaticBoundaryConditions.OuterBoundary outer_boundary = 40;
     double linear_solver_tolerance = 50;
     uint32 linear_solver_max_iterations = 60;
+    repeated EnclosingSurface enclosing_surfaces = 70;
 }
 
 message CalibrationStatistics {
@@ -46,9 +57,27 @@ message CalibrationStatistics {
 // Hashed along with the native input files. Mapping is produced by meshing,
 // never reconstructed from matrix positions or alphabetical conductor names.
 message CalibrationInput {
+    // Recorded coordinates are in micrometers, not scene grid units.
+    message PointUm {
+        double x = 1;
+        double y = 10;
+        double z = 20;
+    }
+    message FluxSurface {
+        uint32 index = 1;
+        uint32 terminal_index = 10;
+        uint32 boundary_attribute = 20;
+        PointUm orientation_center = 30;
+        // Present only for an enclosing surface; direct surfaces use the terminal.
+        PointUm lower_bound = 40;
+        PointUm upper_bound = 50;
+    }
     message Terminal {
         uint32 index = 1;
         string conductor_id = 10;
+        // Available only when all terminals are single rectangular prisms.
+        PointUm lower_bound = 20;
+        PointUm upper_bound = 30;
     }
     repeated Terminal terminals = 1;
     CalibrationStatistics mesh_statistics = 10;
@@ -57,4 +86,8 @@ message CalibrationInput {
     bool surface_charge = 30;
     // Immutable receipt of controls used to generate this mesh and native deck.
     CalibrationControls controls = 40;
+    // One selected flux measurement per terminal; additional direct measurements
+    // are retained as diagnostics when enclosing surfaces are requested.
+    repeated FluxSurface flux_surfaces = 50;
+    repeated FluxSurface direct_flux_surfaces = 60;
 }

@@ -26,6 +26,7 @@
 
 from dataclasses import dataclass
 import math
+from typing import Tuple
 
 from google.protobuf.any_pb2 import Any
 from google.protobuf.message import DecodeError
@@ -33,7 +34,27 @@ from google.protobuf.message import DecodeError
 from kpex.plugin_api.v1.calibration import CalibrationError, SolveOptions
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationSolveOptions
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
-from .protobuf.calibration_pb2 import CalibrationControls
+from .protobuf.calibration_pb2 import CalibrationControls, EnclosingSurface
+
+
+@dataclass(frozen=True)
+class EnclosingSurfaceOptions:
+    conductor_id: str
+    lateral_clearance_um: float
+    below_clearance_um: float
+    above_clearance_um: float
+
+    def __post_init__(self):
+        if not isinstance(self.conductor_id, str) or not self.conductor_id:
+            raise CalibrationError('Enclosing surface needs a conductor_id')
+        for name in ('lateral_clearance_um', 'below_clearance_um', 'above_clearance_um'):
+            value = getattr(self, name)
+            try:
+                valid = not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value > 0
+            except OverflowError:
+                valid = False
+            if not valid:
+                raise CalibrationError(f'Enclosing surface {name} must be finite and positive')
 
 
 @dataclass(frozen=True)
@@ -45,9 +66,15 @@ class PalaceSolveOptions(SolveOptions):
     outer_boundary: int = Boundary.ZERO_NORMAL_FLUX
     linear_solver_tolerance: float = 1e-8
     linear_solver_max_iterations: int = 200
+    enclosing_surfaces: Tuple[EnclosingSurfaceOptions, ...] = ()
 
     def __post_init__(self):
         super().__post_init__()
+        if not isinstance(self.enclosing_surfaces, tuple) or any(
+                not isinstance(item, EnclosingSurfaceOptions) for item in self.enclosing_surfaces):
+            raise CalibrationError('enclosing_surfaces must be a tuple of EnclosingSurfaceOptions')
+        if len({item.conductor_id for item in self.enclosing_surfaces}) != len(self.enclosing_surfaces):
+            raise CalibrationError('Enclosing surfaces repeat a conductor_id')
         for name in ('mesh_size_edge_um', 'mesh_size_max_um', 'mesh_scale', 'linear_solver_tolerance'):
             value = getattr(self, name)
             try:
@@ -85,7 +112,10 @@ def options_message(options: PalaceSolveOptions) -> CalibrationSolveOptions:
     if not isinstance(options, PalaceSolveOptions):
         raise CalibrationError('Palace requires PalaceSolveOptions')
     controls = CalibrationControls(**{field.name: getattr(options, field.name)
-                                     for field in CalibrationControls.DESCRIPTOR.fields})
+                                     for field in CalibrationControls.DESCRIPTOR.fields if field.name != 'enclosing_surfaces'})
+    controls.enclosing_surfaces.extend(EnclosingSurface(**{
+        field.name: getattr(surface, field.name) for field in EnclosingSurface.DESCRIPTOR.fields})
+        for surface in options.enclosing_surfaces)
     result = CalibrationSolveOptions(jobs=options.jobs, threads_per_job=options.threads_per_job,
                                     solver_timeout_seconds=options.solver_timeout_seconds)
     result.solver_controls.Pack(controls)
@@ -96,4 +126,8 @@ def options_from_message(message: CalibrationSolveOptions) -> PalaceSolveOptions
     controls = controls_message(message.solver_controls)
     return PalaceSolveOptions(jobs=message.jobs, threads_per_job=message.threads_per_job,
                               solver_timeout_seconds=message.solver_timeout_seconds,
-                              **{field.name: getattr(controls, field.name) for field in controls.DESCRIPTOR.fields})
+                              enclosing_surfaces=tuple(EnclosingSurfaceOptions(**{
+                                  field.name: getattr(surface, field.name) for field in EnclosingSurface.DESCRIPTOR.fields})
+                                  for surface in controls.enclosing_surfaces),
+                              **{field.name: getattr(controls, field.name) for field in controls.DESCRIPTOR.fields
+                                 if field.name != 'enclosing_surfaces'})

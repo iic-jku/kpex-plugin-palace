@@ -88,6 +88,49 @@ Run exploratory solves under a verified hard memory limit with swap disabled.
 Scheduling flags do not impose a memory limit. A completed solve is not a qualified
 reference, and numerical agreement alone does not establish agreement with silicon.
 
+### Enclosing-surface charge integration
+
+For single rectangular conductor prisms, an optional closed box in the surrounding
+dielectric can measure charge away from sharp metal edges. In a charge-free
+dielectric, Gauss's law gives the same enclosed free charge on either surface.
+Palace integrates the electric displacement with normals directed away from the
+recorded conductor center ([surface-flux definition](https://awslabs.github.io/palace/dev/guide/postprocessing/)).
+
+Add `enclosing_surfaces` to the controls message, using solver conductor names:
+
+```json
+"enclosing_surfaces": [
+  {
+    "conductor_id": "A",
+    "lateral_clearance_um": 0.5,
+    "below_clearance_um": 0.5,
+    "above_clearance_um": 0.1
+  },
+  {
+    "conductor_id": "B",
+    "lateral_clearance_um": 0.5,
+    "below_clearance_um": 0.1,
+    "above_clearance_um": 0.5
+  }
+]
+```
+
+These example clearances require enough space around each plate. They are physical
+lengths and stay fixed when `mesh_scale` changes.
+
+- Unlisted conductors, including the substrate, retain direct surface integration
+- Each enclosing box must fit strictly inside the domain, avoid other conductors,
+  and neither touch nor overlap another requested box
+- Unsupported geometry or insufficient clearance is an error when this option is requested
+- The typed input receipt records bounds, outward orientation and flux-column identities
+- Collection selects the requested measurements and retains direct conductor-surface
+  diagnostics in `surface-F.csv`, with their identities in the receipt
+- Field-energy measurements, directed reciprocity checks and numerical budgets are unchanged
+
+Moving the integration surface does not establish convergence. Check mesh refinement,
+surface placement and domain size before accepting a study. The option does not
+supply calibrated technology coefficients or make the full PDK study qualified.
+
 ## Migration
 
 Moving from `klayout-pex-plugin-palace`? Install the renamed plugins in a fresh
@@ -96,7 +139,7 @@ environment with `kpex>=0.12.0` to avoid registering the same exporters twice.
 ## Requirements
 
 - `kpex>=0.14.0,<1` (plugin API `v1` is provisional)
-- `kpex-plugin-gmsh>=0.3.0,<0.4`
+- `kpex-plugin-gmsh>=0.3.1,<0.4`
 
 ## Development
 

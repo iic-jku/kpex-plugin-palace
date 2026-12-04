@@ -26,7 +26,6 @@
 
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 from typing import List, Sequence, Tuple, TYPE_CHECKING
@@ -47,6 +46,7 @@ from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
 from .options import PalaceSolveOptions, controls_message, options_message, options_from_message
 from .protobuf.calibration_pb2 import CalibrationInput, CalibrationStatistics
 from .results import PalaceResultError, read_matrix
+from .surfaces import flux_configuration
 
 if TYPE_CHECKING:
     from kpex.calibration.qualification_evidence import QualificationMeasurement
@@ -90,14 +90,13 @@ def _check_input_deck(primary: Path, metadata: CalibrationInput):
                 or any(item['Attributes'] != [item['Index']] for item in terminals)):
             raise CalibrationError('Palace input boundary conditions or terminals differ from the preparation')
         fluxes = boundaries.get('Postprocessing', {}).get('SurfaceFlux', [])
-        if bool(fluxes) != metadata.surface_charge:
-            raise CalibrationError('Palace surface-charge declaration differs from the native input')
-        if fluxes and (len(fluxes) != len(tags) or {item['Index'] for item in fluxes} != tags
-                       or any(item['Attributes'] != [item['Index']] or item['Type'] != 'Electric'
-                              or len(item['Center']) != 3
-                              or any(isinstance(value, bool) or not math.isfinite(value) for value in item['Center'])
-                              for item in fluxes)):
-            raise CalibrationError('Palace surface charge needs explicit finite outward-orientation centers')
+        expected_fluxes = flux_configuration(metadata)
+        if fluxes != expected_fluxes or any(
+                isinstance(item['Index'], bool) or any(isinstance(v, bool) for v in item['Attributes'])
+                or any(isinstance(v, bool) for v in item['Center']) for item in fluxes):
+            raise CalibrationError('Palace flux measurements differ from their recorded integration surfaces')
+        if any(s.boundary_attribute in exterior for s in metadata.flux_surfaces):
+            raise CalibrationError('Palace charge integration cannot use the exterior boundary')
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
         raise CalibrationError(f"Cannot validate Palace input deck '{primary}': {exc}") from exc
 
@@ -152,12 +151,18 @@ def _collect(case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint, pat
     for derivation, matrix_path, voltage_path in sources:
         native, measured = read_matrix(matrix_path, terminals, list(pattern.measurement.conductor_order),
                                        pattern.measurement.reference.profile, metadata.outer_boundary,
-                                       excitation_path=voltage_path)
+                                       excitation_path=voltage_path,
+                                       flux_indices=({s.terminal_index: s.index for s in metadata.flux_surfaces}
+                                                     if voltage_path is not None else None),
+                                       declared_flux_indices=({s.index for s in (*metadata.flux_surfaces, *metadata.direct_flux_surfaces)}
+                                                              if voltage_path is not None else None))
         evaluation = record.evaluations.add(derivation=derivation, native_matrix=native, measured_matrix=measured)
         evaluation.source_artifacts.append(artifact_reference(matrix_path, root))
         if voltage_path is not None:
             evaluation.source_artifacts.append(artifact_reference(voltage_path, root))
         evaluation.source_artifacts.extend(artifact_reference(path, root) for path in (numerical, log))
+    if metadata.direct_flux_surfaces:
+        record.diagnostics.append('Selected enclosing-surface charges; direct conductor-surface diagnostics are retained in surface-F.csv with the typed input mapping')
     return record
 
 

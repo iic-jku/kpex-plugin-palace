@@ -80,6 +80,14 @@ jobs:
         ref: e1592ff021732ee4eea2681e9a5500303faddc31
         path: kpex
 
+    # Closed integration surfaces require the companion mesher API.
+    - name: Checkout matching mesher API
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex-plugin-gmsh
+        ref: c8a060ba4d9fb22c700d8eb437aa6a355edd24f2
+        path: kpex-plugin-gmsh
+
     - name: "[🐍] Setup python ${{ matrix.python-version }}"
       uses: actions/setup-python@v7
       with:

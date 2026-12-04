@@ -90,4 +90,5 @@ def test_version_probe_timeout_has_domain_error(monkeypatch: pytest.MonkeyPatch)
 def test_concave_or_multilayer_body_omits_unverified_flux_orientation(two_nets):
     # The existing real scene contains a via joining two conductor prisms.
     # Its bounding-box center is not a generally valid outward-normal witness.
-    assert execution._flux_centers(two_nets) == {}
+    from klayout_pex_plugins.palace.surfaces import rectangular_bounds
+    assert rectangular_bounds(two_nets) == {}
