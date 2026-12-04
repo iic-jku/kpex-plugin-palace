@@ -71,23 +71,6 @@ jobs:
       with:
         path: kpex-plugin-palace
 
-    # Review against the new backend API until core 0.14.0 is on PyPI.
-    # Keep a shallow checkout instead of fetching the repository's report history.
-    - name: Checkout matching core API
-      uses: actions/checkout@v7
-      with:
-        repository: iic-jku/kpex
-        ref: e1592ff021732ee4eea2681e9a5500303faddc31
-        path: kpex
-
-    # Closed integration surfaces require the companion mesher API.
-    - name: Checkout matching mesher API
-      uses: actions/checkout@v7
-      with:
-        repository: iic-jku/kpex-plugin-gmsh
-        ref: c8a060ba4d9fb22c700d8eb437aa6a355edd24f2
-        path: kpex-plugin-gmsh
-
     - name: "[🐍] Setup python ${{ matrix.python-version }}"
       uses: actions/setup-python@v7
       with:
@@ -119,22 +102,6 @@ jobs:
       run: |
         poetry check --lock
         poetry install --no-interaction
-
-    # The temporary editable core pin has protobuf sources rather than generated
-    # modules. Remove this step when the lock uses the published 0.14.0 wheel.
-    - name: Prepare pinned core schemas and technology data
-      run: |
-        poetry run python - <<'PY'
-        from importlib.util import find_spec
-        from pathlib import Path
-        import subprocess
-        import sys
-
-        core = Path(find_spec("kpex").origin).resolve().parent.parent
-        for command in (["scripts/build/generate_protobuf.py"],
-                        ["scripts/gen_tech_pb", "kpex_protobuf"]):
-            subprocess.run([sys.executable, *command], cwd=core, check=True)
-        PY
 
     - name: Run plugin tests
       run: poetry run pytest --color no -rA
