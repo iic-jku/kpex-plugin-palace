@@ -25,19 +25,25 @@ _sym_db = _symbol_database.Default()
 from kpex_protobuf.kpex.result import capacitance_matrix_pb2 as kpex_dot_result_dot_capacitance__matrix__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dkpex/palace/calibration.proto\x12\x0bkpex.palace\x1a$kpex/result/capacitance_matrix.proto\"\x93\x02\n\x13\x43\x61librationControls\x12\x19\n\x11mesh_size_edge_um\x18\x01 \x01(\x01\x12\x18\n\x10mesh_size_max_um\x18\n \x01(\x01\x12\x12\n\nmesh_scale\x18\x14 \x01(\x01\x12\x18\n\x10polynomial_order\x18\x1e \x01(\r\x12R\n\x0eouter_boundary\x18( \x01(\x0e\x32:.kpex.result.ElectrostaticBoundaryConditions.OuterBoundary\x12\x1f\n\x17linear_solver_tolerance\x18\x32 \x01(\x01\x12$\n\x1clinear_solver_max_iterations\x18< \x01(\r\"\xa9\x01\n\x15\x43\x61librationStatistics\x12\x17\n\nmesh_nodes\x18\x01 \x01(\x04H\x00\x88\x01\x01\x12\x1c\n\x0fmesh_tetrahedra\x18\n \x01(\x04H\x01\x88\x01\x01\x12\x1f\n\x12\x64\x65grees_of_freedom\x18\x14 \x01(\x04H\x02\x88\x01\x01\x42\r\n\x0b_mesh_nodesB\x12\n\x10_mesh_tetrahedraB\x15\n\x13_degrees_of_freedom\"\xdb\x02\n\x10\x43\x61librationInput\x12\x39\n\tterminals\x18\x01 \x03(\x0b\x32&.kpex.palace.CalibrationInput.Terminal\x12;\n\x0fmesh_statistics\x18\n \x01(\x0b\x32\".kpex.palace.CalibrationStatistics\x12R\n\x0eouter_boundary\x18\x14 \x01(\x0e\x32:.kpex.result.ElectrostaticBoundaryConditions.OuterBoundary\x12\x16\n\x0esurface_charge\x18\x1e \x01(\x08\x12\x32\n\x08\x63ontrols\x18( \x01(\x0b\x32 .kpex.palace.CalibrationControls\x1a/\n\x08Terminal\x12\r\n\x05index\x18\x01 \x01(\r\x12\x14\n\x0c\x63onductor_id\x18\n \x01(\tb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dkpex/palace/calibration.proto\x12\x0bkpex.palace\x1a$kpex/result/capacitance_matrix.proto\"~\n\x10\x45nclosingSurface\x12\x14\n\x0c\x63onductor_id\x18\x01 \x01(\t\x12\x1c\n\x14lateral_clearance_um\x18\n \x01(\x01\x12\x1a\n\x12\x62\x65low_clearance_um\x18\x14 \x01(\x01\x12\x1a\n\x12\x61\x62ove_clearance_um\x18\x1e \x01(\x01\"\xce\x02\n\x13\x43\x61librationControls\x12\x19\n\x11mesh_size_edge_um\x18\x01 \x01(\x01\x12\x18\n\x10mesh_size_max_um\x18\n \x01(\x01\x12\x12\n\nmesh_scale\x18\x14 \x01(\x01\x12\x18\n\x10polynomial_order\x18\x1e \x01(\r\x12R\n\x0eouter_boundary\x18( \x01(\x0e\x32:.kpex.result.ElectrostaticBoundaryConditions.OuterBoundary\x12\x1f\n\x17linear_solver_tolerance\x18\x32 \x01(\x01\x12$\n\x1clinear_solver_max_iterations\x18< \x01(\r\x12\x39\n\x12\x65nclosing_surfaces\x18\x46 \x03(\x0b\x32\x1d.kpex.palace.EnclosingSurface\"\xa9\x01\n\x15\x43\x61librationStatistics\x12\x17\n\nmesh_nodes\x18\x01 \x01(\x04H\x00\x88\x01\x01\x12\x1c\n\x0fmesh_tetrahedra\x18\n \x01(\x04H\x01\x88\x01\x01\x12\x1f\n\x12\x64\x65grees_of_freedom\x18\x14 \x01(\x04H\x02\x88\x01\x01\x42\r\n\x0b_mesh_nodesB\x12\n\x10_mesh_tetrahedraB\x15\n\x13_degrees_of_freedom\"\x99\x07\n\x10\x43\x61librationInput\x12\x39\n\tterminals\x18\x01 \x03(\x0b\x32&.kpex.palace.CalibrationInput.Terminal\x12;\n\x0fmesh_statistics\x18\n \x01(\x0b\x32\".kpex.palace.CalibrationStatistics\x12R\n\x0eouter_boundary\x18\x14 \x01(\x0e\x32:.kpex.result.ElectrostaticBoundaryConditions.OuterBoundary\x12\x16\n\x0esurface_charge\x18\x1e \x01(\x08\x12\x32\n\x08\x63ontrols\x18( \x01(\x0b\x32 .kpex.palace.CalibrationControls\x12@\n\rflux_surfaces\x18\x32 \x03(\x0b\x32).kpex.palace.CalibrationInput.FluxSurface\x12G\n\x14\x64irect_flux_surfaces\x18< \x03(\x0b\x32).kpex.palace.CalibrationInput.FluxSurface\x1a*\n\x07PointUm\x12\t\n\x01x\x18\x01 \x01(\x01\x12\t\n\x01y\x18\n \x01(\x01\x12\t\n\x01z\x18\x14 \x01(\x01\x1a\x8b\x02\n\x0b\x46luxSurface\x12\r\n\x05index\x18\x01 \x01(\r\x12\x16\n\x0eterminal_index\x18\n \x01(\r\x12\x1a\n\x12\x62oundary_attribute\x18\x14 \x01(\r\x12\x41\n\x12orientation_center\x18\x1e \x01(\x0b\x32%.kpex.palace.CalibrationInput.PointUm\x12:\n\x0blower_bound\x18( \x01(\x0b\x32%.kpex.palace.CalibrationInput.PointUm\x12:\n\x0bupper_bound\x18\x32 \x01(\x0b\x32%.kpex.palace.CalibrationInput.PointUm\x1a\xa7\x01\n\x08Terminal\x12\r\n\x05index\x18\x01 \x01(\r\x12\x14\n\x0c\x63onductor_id\x18\n \x01(\t\x12:\n\x0blower_bound\x18\x14 \x01(\x0b\x32%.kpex.palace.CalibrationInput.PointUm\x12:\n\x0bupper_bound\x18\x1e \x01(\x0b\x32%.kpex.palace.CalibrationInput.PointUmb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'klayout_pex_plugins.palace.protobuf.calibration_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_CALIBRATIONCONTROLS']._serialized_start=85
-  _globals['_CALIBRATIONCONTROLS']._serialized_end=360
-  _globals['_CALIBRATIONSTATISTICS']._serialized_start=363
-  _globals['_CALIBRATIONSTATISTICS']._serialized_end=532
-  _globals['_CALIBRATIONINPUT']._serialized_start=535
-  _globals['_CALIBRATIONINPUT']._serialized_end=882
-  _globals['_CALIBRATIONINPUT_TERMINAL']._serialized_start=835
-  _globals['_CALIBRATIONINPUT_TERMINAL']._serialized_end=882
+  _globals['_ENCLOSINGSURFACE']._serialized_start=84
+  _globals['_ENCLOSINGSURFACE']._serialized_end=210
+  _globals['_CALIBRATIONCONTROLS']._serialized_start=213
+  _globals['_CALIBRATIONCONTROLS']._serialized_end=547
+  _globals['_CALIBRATIONSTATISTICS']._serialized_start=550
+  _globals['_CALIBRATIONSTATISTICS']._serialized_end=719
+  _globals['_CALIBRATIONINPUT']._serialized_start=722
+  _globals['_CALIBRATIONINPUT']._serialized_end=1643
+  _globals['_CALIBRATIONINPUT_POINTUM']._serialized_start=1161
+  _globals['_CALIBRATIONINPUT_POINTUM']._serialized_end=1203
+  _globals['_CALIBRATIONINPUT_FLUXSURFACE']._serialized_start=1206
+  _globals['_CALIBRATIONINPUT_FLUXSURFACE']._serialized_end=1473
+  _globals['_CALIBRATIONINPUT_TERMINAL']._serialized_start=1476
+  _globals['_CALIBRATIONINPUT_TERMINAL']._serialized_end=1643
 # @@protoc_insertion_point(module_scope)
