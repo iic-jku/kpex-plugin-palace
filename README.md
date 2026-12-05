@@ -45,6 +45,7 @@ The mesh options of kpex-plugin-gmsh, plus:
 | `outer_boundary` | `zero_charge` | Domain box: `zero_charge` (no field crosses it) or `ground` (0 V) |
 | `linear_tol` | 1e-8 | Relative residual of the linear solver |
 | `linear_max_iterations` | 200 | |
+| `error_estimator_tolerance` | 1e-2 | Relative residual for diagnostic error estimation on a fixed mesh |
 
 Pass them with `pex25d export --option NAME=VALUE` or `options={...}` in Python.
 
@@ -71,7 +72,8 @@ kpex calibrate collect --manifest palace-run/manifest.json \
   "polynomial_order": 1,
   "outer_boundary": "ZERO_NORMAL_FLUX",
   "linear_solver_tolerance": 1e-8,
-  "linear_solver_max_iterations": 200
+  "linear_solver_max_iterations": 200,
+  "error_estimator_tolerance": 1e-2
 }
 ```
 
@@ -83,6 +85,23 @@ kpex calibrate collect --manifest palace-run/manifest.json \
 - Unsupported flux orientations retain energy-only data, which cannot pass qualification without surface-charge evidence
 - The collector does not repair signs or average directed entries
 - Numerical qualification checks the linear tolerance, mesh refinement and physical domain margin separately
+
+### Fixed-mesh error estimation
+
+The exporter explicitly disables adaptive mesh refinement. Its `error_estimator_tolerance`
+controls only the error-estimator solve, not the electrostatic potential solve or the
+capacitance calculation. Generated calibration controls record `1e-2`; an absent field in
+a complete controls message delegates to Palace's native default. Python callers can select
+that behavior with `None`. Explicit tolerances must be finite and strictly between zero and one.
+The tolerance remains fixed across mesh, domain and potential-solver refinement series.
+
+This follows the fixed-mesh optimization used by
+[gds2palace](https://github.com/VolkerMuehlhaus/gds2palace_ihp_sg13g2/blob/428d021ad3d685305a1eba4d541099346ece325f/workflow/gds2palace/util_simulation_setup.py#L2962-L2967).
+An identical-mesh `6 × 12 µm` SKY130 overlap comparison reduced native runtime from
+`224.891 s` to `101.258 s`, with byte-identical capacitance, excitation-voltage and
+surface-flux CSVs. This is one measurement, not a general speed guarantee.
+The reported error-indicator norm increased by `15.5%`, so this setting must not be used
+unqualified to steer adaptive refinement. Calibration collection rejects adaptive input.
 
 Run exploratory solves under a verified hard memory limit with swap disabled.
 Scheduling flags do not impose a memory limit. A completed solve is not a qualified
