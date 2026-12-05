@@ -26,7 +26,7 @@
 
 from dataclasses import dataclass
 import math
-from typing import Tuple
+from typing import Optional, Tuple
 
 from google.protobuf.any_pb2 import Any
 from google.protobuf.message import DecodeError
@@ -35,6 +35,7 @@ from kpex.plugin_api.v1.calibration import CalibrationError, SolveOptions
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationSolveOptions
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
 from .protobuf.calibration_pb2 import CalibrationControls, EnclosingSurface
+from .solver_controls import DEFAULT_ERROR_ESTIMATOR_TOLERANCE, validate_error_estimator_tolerance
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,15 @@ class PalaceSolveOptions(SolveOptions):
     outer_boundary: int = Boundary.ZERO_NORMAL_FLUX
     linear_solver_tolerance: float = 1e-8
     linear_solver_max_iterations: int = 200
+    error_estimator_tolerance: Optional[float] = DEFAULT_ERROR_ESTIMATOR_TOLERANCE
     enclosing_surfaces: Tuple[EnclosingSurfaceOptions, ...] = ()
 
     def __post_init__(self):
         super().__post_init__()
+        try:
+            validate_error_estimator_tolerance(self.error_estimator_tolerance)
+        except ValueError as exc:
+            raise CalibrationError(str(exc)) from exc
         if not isinstance(self.enclosing_surfaces, tuple) or any(
                 not isinstance(item, EnclosingSurfaceOptions) for item in self.enclosing_surfaces):
             raise CalibrationError('enclosing_surfaces must be a tuple of EnclosingSurfaceOptions')
@@ -112,7 +118,8 @@ def options_message(options: PalaceSolveOptions) -> CalibrationSolveOptions:
     if not isinstance(options, PalaceSolveOptions):
         raise CalibrationError('Palace requires PalaceSolveOptions')
     controls = CalibrationControls(**{field.name: getattr(options, field.name)
-                                     for field in CalibrationControls.DESCRIPTOR.fields if field.name != 'enclosing_surfaces'})
+                                     for field in CalibrationControls.DESCRIPTOR.fields
+                                     if field.name != 'enclosing_surfaces' and getattr(options, field.name) is not None})
     controls.enclosing_surfaces.extend(EnclosingSurface(**{
         field.name: getattr(surface, field.name) for field in EnclosingSurface.DESCRIPTOR.fields})
         for surface in options.enclosing_surfaces)
@@ -126,8 +133,10 @@ def options_from_message(message: CalibrationSolveOptions) -> PalaceSolveOptions
     controls = controls_message(message.solver_controls)
     return PalaceSolveOptions(jobs=message.jobs, threads_per_job=message.threads_per_job,
                               solver_timeout_seconds=message.solver_timeout_seconds,
+                              error_estimator_tolerance=(controls.error_estimator_tolerance
+                                  if controls.HasField('error_estimator_tolerance') else None),
                               enclosing_surfaces=tuple(EnclosingSurfaceOptions(**{
                                   field.name: getattr(surface, field.name) for field in EnclosingSurface.DESCRIPTOR.fields})
                                   for surface in controls.enclosing_surfaces),
                               **{field.name: getattr(controls, field.name) for field in controls.DESCRIPTOR.fields
-                                 if field.name != 'enclosing_surfaces'})
+                                 if field.name not in ('enclosing_surfaces', 'error_estimator_tolerance')})

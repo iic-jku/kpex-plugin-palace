@@ -45,6 +45,11 @@ message CalibrationControls {
     kpex.result.ElectrostaticBoundaryConditions.OuterBoundary outer_boundary = 40;
     double linear_solver_tolerance = 50;
     uint32 linear_solver_max_iterations = 60;
+    // Relative residual tolerance of Palace's error-estimator solve, not the
+    // electrostatic potential solve. Absent delegates to Palace's native default.
+    // Newly generated fixed-mesh controls explicitly use 1e-2. The resulting
+    // indicator is diagnostic only and must not drive adaptive mesh refinement.
+    optional double error_estimator_tolerance = 65;
     repeated EnclosingSurface enclosing_surfaces = 70;
 }
 
