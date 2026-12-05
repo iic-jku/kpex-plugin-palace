@@ -59,7 +59,8 @@ def evidence(tmp_path: Path):
     primary = directory / 'config.json'
     primary.write_text(json.dumps({
         'Problem': {'Type': 'Electrostatic'}, 'Model': {'Mesh': 'mesh.msh', 'L0': 1e-6},
-        'Solver': {'Order': 1, 'Linear': {'Type': 'BoomerAMG', 'KSPType': 'CG', 'Tol': 1e-8, 'MaxIts': 200}},
+        'Solver': {'Order': 1, 'Linear': {'Type': 'BoomerAMG', 'KSPType': 'CG', 'Tol': 1e-8, 'MaxIts': 200,
+                                         'EstimatorTol': 1e-2}},
         'Boundaries': {'Terminal': [{'Index': tag, 'Attributes': [tag]} for tag in (2, 5, 9)],
                        'ZeroCharge': {'Attributes': [10]},
                        'Postprocessing': {'SurfaceFlux': [{'Index': tag, 'Attributes': [tag],
@@ -354,3 +355,72 @@ def test_enclosing_clearances_remain_fixed_in_mesh_refinement(enclosed_evidence)
     measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene())
     fixed = PalaceCalibrationBackend().refinement_controls(measurement, Axis.INITIAL_MESH_SIZE).fixed
     assert controls_message(fixed.solver_controls).enclosing_surfaces == receipt.controls.enclosing_surfaces
+
+
+@pytest.mark.parametrize('value', [None, 1e-6, 1e-2])
+def test_collector_checks_estimator_control_presence_and_value(evidence, value):
+    root, case, _, _ = evidence
+    primary = root / case.primary_input_path
+    receipt_path = primary.with_name('calibration-input.pb.json')
+    metadata = read_message(receipt_path, CalibrationInput())
+    config = json.loads(primary.read_text(encoding='utf-8'))
+    linear = config['Solver']['Linear']
+    if value is None:
+        metadata.controls.ClearField('error_estimator_tolerance')
+        del linear['EstimatorTol']
+    else:
+        metadata.controls.error_estimator_tolerance = value
+        linear['EstimatorTol'] = value
+    write_message(receipt_path, metadata, replace=True)
+    primary.write_text(json.dumps(config), encoding='utf-8')
+    record = collect(evidence)
+    assert record.status == CalibrationCaseResult.COLLECTED, record.diagnostics
+    # An unrecorded setting must not become trusted numerical evidence.
+    if value is None:
+        linear['EstimatorTol'] = 1e-2
+    else:
+        del linear['EstimatorTol']
+    primary.write_text(json.dumps(config), encoding='utf-8')
+    record = collect(evidence)
+    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert 'error-estimator tolerance' in ' '.join(record.diagnostics)
+
+
+@pytest.mark.parametrize('value', [1e-6, 0, float('nan'), True, None])
+def test_collector_rejects_changed_estimator_tolerance(evidence, value):
+    root, case, _, _ = evidence
+    primary = root / case.primary_input_path
+    config = json.loads(primary.read_text(encoding='utf-8'))
+    config['Solver']['Linear']['EstimatorTol'] = value
+    primary.write_text(json.dumps(config), encoding='utf-8')
+    record = collect(evidence)
+    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert 'error-estimator tolerance' in ' '.join(record.diagnostics)
+
+
+@pytest.mark.parametrize('refinement', [{'MaxIts': 1}, {'MaxIts': -1}, {'MaxIts': True},
+                                       {'MaxIts': 0.0}, {'MaxIts': '0'}, None])
+def test_collector_rejects_adaptive_or_invalid_refinement(evidence, refinement):
+    root, case, _, _ = evidence
+    primary = root / case.primary_input_path
+    config = json.loads(primary.read_text(encoding='utf-8'))
+    config['Model']['Refinement'] = refinement
+    primary.write_text(json.dumps(config), encoding='utf-8')
+    record = collect(evidence)
+    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert 'fixed mesh' in ' '.join(record.diagnostics)
+
+
+def test_estimator_control_remains_fixed_during_each_refinement_axis(evidence):
+    from types import SimpleNamespace
+    from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
+    from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
+    root, case, _, pattern = evidence
+    manifest = CalibrationRunManifest(options=options_message(PalaceSolveOptions()), cases=[case])
+    run = SimpleNamespace(manifest=manifest, root=root, collection=SimpleNamespace(
+        run_manifest=SimpleNamespace(path='manifest.json')), preparation=SimpleNamespace(domain_margin_grid=20))
+    measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene())
+    backend = PalaceCalibrationBackend()
+    for axis in (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.DOMAIN_MARGIN):
+        fixed = controls_message(backend.refinement_controls(measurement, axis).fixed.solver_controls)
+        assert fixed.error_estimator_tolerance == 1e-2

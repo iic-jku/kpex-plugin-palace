@@ -43,6 +43,8 @@ from kpex.plugin_api.v1 import PEX25DSceneExporter, SceneCapability, require_sce
 from klayout_pex_plugins.gmsh import (LENGTH_UNIT_M, GmshMeshOptions, GmshSceneExporter, MeshResult,
                                       parse_options, write_mesh)
 
+from .solver_controls import DEFAULT_ERROR_ESTIMATOR_TOLERANCE, validate_error_estimator_tolerance
+
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 
@@ -69,9 +71,12 @@ class PalaceExporterOptions(GmshMeshOptions):
     """Relative residual of the linear solver."""
 
     linear_max_iterations: int = 200
+    error_estimator_tolerance: Optional[float] = DEFAULT_ERROR_ESTIMATOR_TOLERANCE
+    """Relative tolerance for diagnostic error estimation on this fixed mesh."""
 
     def __post_init__(self):
         super().__post_init__()
+        validate_error_estimator_tolerance(self.error_estimator_tolerance)
         if self.order < 1:
             raise ValueError("'order' must be at least 1")
         if self.outer_boundary not in OUTER_BOUNDARY_CONDITIONS:
@@ -126,6 +131,14 @@ def palace_config(mesh: MeshResult, settings: PalaceExporterOptions) -> Dict[str
     if mesh.outer_boundary is not None:
         boundaries[OUTER_BOUNDARY_CONDITIONS[settings.outer_boundary]] = {
             'Attributes': [mesh.outer_boundary.tag]}
+    linear: Dict[str, Any] = {
+        'Type': 'BoomerAMG',
+        'KSPType': 'CG',
+        'Tol': settings.linear_tol,
+        'MaxIts': settings.linear_max_iterations,
+    }
+    if settings.error_estimator_tolerance is not None:
+        linear['EstimatorTol'] = settings.error_estimator_tolerance
     return {
         'Problem': {
             'Type': 'Electrostatic',
@@ -135,6 +148,7 @@ def palace_config(mesh: MeshResult, settings: PalaceExporterOptions) -> Dict[str
         'Model': {
             'Mesh': os.path.basename(mesh.msh_path),
             'L0': LENGTH_UNIT_M,
+            'Refinement': {'MaxIts': 0},
         },
         'Domains': {
             'Materials': [{'Attributes': [group.tag], 'Permittivity': group.permittivity}
@@ -143,11 +157,6 @@ def palace_config(mesh: MeshResult, settings: PalaceExporterOptions) -> Dict[str
         'Boundaries': boundaries,
         'Solver': {
             'Order': settings.order,
-            'Linear': {
-                'Type': 'BoomerAMG',
-                'KSPType': 'CG',
-                'Tol': settings.linear_tol,
-                'MaxIts': settings.linear_max_iterations,
-            },
+            'Linear': linear,
         },
     }

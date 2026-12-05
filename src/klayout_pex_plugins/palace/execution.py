@@ -97,7 +97,8 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
                                     order=options.polynomial_order,
                                     outer_boundary='ground' if options.outer_boundary == Boundary.GROUND else 'zero_charge',
                                     linear_tol=options.linear_solver_tolerance,
-                                    linear_max_iterations=options.linear_solver_max_iterations)
+                                    linear_max_iterations=options.linear_solver_max_iterations,
+                                    error_estimator_tolerance=options.error_estimator_tolerance)
     from .surfaces import rectangular_bounds, partition_requests, record_surfaces, flux_configuration
     bounds = rectangular_bounds(scene)
     try:

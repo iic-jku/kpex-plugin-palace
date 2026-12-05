@@ -77,6 +77,15 @@ def _check_input_deck(primary: Path, metadata: CalibrationInput):
                 or linear['Tol'] != controls.linear_solver_tolerance
                 or linear['MaxIts'] != controls.linear_solver_max_iterations):
             raise CalibrationError('Palace input deck differs from its recorded numerical controls')
+        explicit_estimator = controls.HasField('error_estimator_tolerance')
+        if (('EstimatorTol' in linear) != explicit_estimator or (explicit_estimator and (
+                isinstance(linear['EstimatorTol'], bool)
+                or linear['EstimatorTol'] != controls.error_estimator_tolerance))):
+            raise CalibrationError('Palace error-estimator tolerance differs from its recorded control')
+        refinement = config['Model'].get('Refinement', {})
+        if not isinstance(refinement, dict) or type(refinement.get('MaxIts', 0)) is not int \
+                or refinement.get('MaxIts', 0) != 0:
+            raise CalibrationError('Palace calibration requires a fixed mesh; adaptive refinement is unsupported')
         from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
         boundaries = config['Boundaries']
         selected = 'Ground' if controls.outer_boundary == Boundary.GROUND else 'ZeroCharge'

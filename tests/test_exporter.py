@@ -54,7 +54,7 @@ def test_config_matches_the_mesh_groups(two_nets, tmp_path: Path):
     assert written == [str(tmp_path / name) for name in ('config.json', 'mesh.msh', 'mesh.json')]
 
     assert config['Problem']['Type'] == 'Electrostatic'
-    assert config['Model'] == {'Mesh': 'mesh.msh', 'L0': 1e-6}
+    assert config['Model'] == {'Mesh': 'mesh.msh', 'L0': 1e-6, 'Refinement': {'MaxIts': 0}}
     assert config['Domains']['Materials'] == [
         {'Attributes': [group['tag']], 'Permittivity': group['permittivity']}
         for group in groups['dielectrics']]
@@ -63,13 +63,16 @@ def test_config_matches_the_mesh_groups(two_nets, tmp_path: Path):
     assert [group['name'] for group in groups['terminals']] == ['subs', 'neta', 'netb', 'F']
     assert config['Boundaries']['ZeroCharge'] == {'Attributes': [groups['outer_boundary']['tag']]}
     assert config['Solver']['Order'] == 1
+    assert config['Solver']['Linear']['EstimatorTol'] == 1e-2
 
 
 def test_options(two_nets, tmp_path: Path):
-    written, config, groups = export(two_nets, tmp_path, outer_boundary='ground', order=3)
+    written, config, groups = export(two_nets, tmp_path, outer_boundary='ground', order=3,
+                                     error_estimator_tolerance=1e-4)
     assert 'ZeroCharge' not in config['Boundaries']
     assert config['Boundaries']['Ground'] == {'Attributes': [groups['outer_boundary']['tag']]}
     assert config['Solver']['Order'] == 3
+    assert config['Solver']['Linear']['EstimatorTol'] == 1e-4
 
 
 def test_prefix_names_every_file(two_nets, tmp_path: Path):
