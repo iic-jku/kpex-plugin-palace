@@ -28,22 +28,20 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
-import subprocess
 from typing import Tuple
 
 import pytest
 
 from kpex.plugin_api.v1.calibration_artifacts import artifact_reference, read_message, write_message
-from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase
-from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCaseResult, CalibrationRunCase, CalibrationRunCheckpoint
+from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation as Derivation
-from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
 from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
 from klayout_pex_plugins.palace.execution import prepare_case
 from klayout_pex_plugins.palace.options import EnclosingSurfaceOptions, PalaceSolveOptions
 from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationInput
 from klayout_pex_plugins.palace.results import read_matrix
 from .conftest import load_scene
+from .native_simulation import solve_and_collect
 
 
 @pytest.fixture(scope='module')
@@ -78,29 +76,6 @@ def test_preparation_records_selected_and_direct_surfaces(prepared_surfaces: Tup
     assert len(config['Boundaries']['Postprocessing']['SurfaceFlux']) == 5
 
 
-def _solve_and_collect(root: Path, case: CalibrationRunCase, options: PalaceSolveOptions,
-                       backend: PalaceCalibrationBackend, solver: SolverIdentity) -> CalibrationCaseResult:
-    primary = root / case.primary_input_path
-    log = root / case.log_path
-    with log.open('w', encoding='utf-8') as stream:
-        result = subprocess.run(backend.execution_arguments(case, solver, root, options),
-                                cwd=primary.parent, stdout=stream, stderr=subprocess.STDOUT, timeout=180)
-    assert result.returncode == 0, log.read_text(encoding='utf-8')
-    checkpoint = CalibrationRunCheckpoint(case_id=case.case_id, log=artifact_reference(log, root))
-    for output in case.outputs:
-        path = root / output.path
-        if path.is_file():
-            checkpoint.outputs.add(artifact=artifact_reference(path, root), role=output.role)
-    pattern = CalibrationCase(id=case.case_id)
-    pattern.measurement.conductor_order.extend(['A', 'B'])
-    pattern.measurement.reference.profile = 'subs'
-    record = CalibrationCaseResult(case_id=case.case_id)
-    backend.collect_result(case, checkpoint, pattern, root, solver.version, record)
-    assert record.status == CalibrationCaseResult.COLLECTED, record.diagnostics
-    backend.verify_result(case, checkpoint, pattern, root, record, solver.version)
-    return record
-
-
 @pytest.mark.slow
 @pytest.mark.skipif(shutil.which('palace') is None, reason='Palace executable is not installed')
 def test_solve_collect_and_verify_enclosing_surface_charge(
@@ -109,7 +84,7 @@ def test_solve_collect_and_verify_enclosing_surface_charge(
     backend = PalaceCalibrationBackend()
     solver = backend.solver_identity('palace')
     primary = root / case.primary_input_path
-    record = _solve_and_collect(root, case, options, backend, solver)
+    record = solve_and_collect(root, case, options, backend, solver)
     assert [item.derivation for item in record.evaluations] == [Derivation.FIELD_ENERGY, Derivation.SURFACE_CHARGE]
     energy, charge = (item.measured_matrix for item in record.evaluations)
     for row, column in ((0, 1), (1, 0)):
@@ -143,7 +118,7 @@ def test_solve_collect_and_verify_enclosing_surface_charge(
     relaxed_case.CopyFrom(case)
     del relaxed_case.inputs[:]
     relaxed_case.inputs.extend(artifact_reference(relaxed_root / item.path, relaxed_root) for item in case.inputs)
-    relaxed_record = _solve_and_collect(relaxed_root, relaxed_case, relaxed_options, backend, solver)
+    relaxed_record = solve_and_collect(relaxed_root, relaxed_case, relaxed_options, backend, solver)
     for actual, expected in zip(relaxed_record.evaluations, record.evaluations):
         assert actual.native_matrix == expected.native_matrix
         assert actual.measured_matrix == expected.measured_matrix
