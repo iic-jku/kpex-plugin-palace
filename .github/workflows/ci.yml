@@ -103,6 +103,14 @@ jobs:
         poetry check --lock
         poetry install --no-interaction
 
+    # Coordinated source pins for the new domain contract and padding geometry.
+    # Advance dependency floors and locks to their releases before publishing.
+    - name: Install matching core and Gmsh domain support
+      run: >
+        poetry run pip install --no-deps
+        "kpex @ git+https://github.com/iic-jku/kpex.git@53763483193c71df8398dc22759e40e6d0f7946a"
+        "kpex-plugin-gmsh @ git+https://github.com/iic-jku/kpex-plugin-gmsh.git@c79887fc75eb019f67d79e917a5f987034a79427"
+
     - name: Run plugin tests
       run: poetry run pytest --color no -rA
 

@@ -69,6 +69,7 @@ kpex calibrate collect --manifest palace-run/manifest.json \
   "mesh_size_edge_um": 1,
   "mesh_size_max_um": 4,
   "mesh_scale": 1,
+  "exterior_padding_um": 16,
   "polynomial_order": 1,
   "outer_boundary": "ZERO_NORMAL_FLUX",
   "linear_solver_tolerance": 1e-8,
@@ -84,7 +85,32 @@ kpex calibrate collect --manifest palace-run/manifest.json \
 - Rectangular conductor prisms also receive directed surface-charge measurements, normalized by each recorded excitation voltage
 - Unsupported flux orientations retain energy-only data, which cannot pass qualification without surface-charge evidence
 - The collector does not repair signs or average directed entries
-- Numerical qualification checks the linear tolerance, mesh refinement and physical domain margin separately
+- Numerical qualification checks linear tolerance, mesh refinement and exterior padding separately
+- `EXTERIOR_PADDING` varies only background clearance, in micrometers; the physical scene stays identical
+- `DOMAIN_MARGIN` remains available for a separate physical stack truncation study
+
+### Physical stack and exterior padding
+
+`DOMAIN_MARGIN` / `DOMAIN_BOX` set the finite physical stack window. The numerical
+box extends that window by `exterior_padding_um` on all six sides, including below
+the substrate. Padding contains the scene's background dielectric, which need not
+be vacuum. The default is zero; positive padding rounds upward to the scene grid.
+
+The saved `CalibrationInput.domain` is a protobuf `ElectrostaticDomain`: it records
+the fixed stack window, numerical extent, actual grid padding and background
+permittivity. Collection rejects inconsistent receipts. Qualification compares
+actual applied clearances and rejects a padding sweep that changes the scene,
+material stack, boundary condition or other numerical controls.
+
+For example, solve one prepared manifest with `exterior_padding_um` set to `8`,
+`16` and `32` in three otherwise identical control files. Use `EXTERIOR_PADDING`
+for that refinement series. Changing preparation's `DOMAIN_MARGIN` instead grows
+the finite substrate and dielectric slabs and answers a different question.
+
+`GROUND` means zero potential on the numerical box. `ZERO_NORMAL_FLUX` means no
+electric flux crosses that box. Neither finite box is automatically equivalent
+to FasterCap's open domain; assess boundary sensitivity with the physical stack
+held fixed before comparing results.
 
 ### Fixed-mesh error estimation
 
