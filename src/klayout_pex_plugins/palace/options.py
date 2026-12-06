@@ -69,6 +69,7 @@ class PalaceSolveOptions(SolveOptions):
     linear_solver_max_iterations: int = 200
     error_estimator_tolerance: Optional[float] = DEFAULT_ERROR_ESTIMATOR_TOLERANCE
     enclosing_surfaces: Tuple[EnclosingSurfaceOptions, ...] = ()
+    exterior_padding_um: float = 0.0
 
     def __post_init__(self):
         super().__post_init__()
@@ -89,6 +90,14 @@ class PalaceSolveOptions(SolveOptions):
                 valid = False
             if not valid:
                 raise CalibrationError(f'{name} must be finite and positive')
+        value = self.exterior_padding_um
+        try:
+            valid = not isinstance(value, bool) and isinstance(value, (int, float)) \
+                    and math.isfinite(value) and value >= 0
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise CalibrationError('exterior_padding_um must be finite and nonnegative')
         if self.linear_solver_tolerance >= 1:
             raise CalibrationError('linear_solver_tolerance must be less than 1')
         if self.mesh_size_max_um < self.mesh_size_edge_um:

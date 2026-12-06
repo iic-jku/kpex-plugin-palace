@@ -92,7 +92,8 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
     from klayout_pex_plugins.gmsh import write_mesh
     from .exporter import PalaceExporterOptions, PalaceSceneExporter, palace_config
     require_scene_capabilities(PalaceSceneExporter(), scene, 'palace')
-    settings = PalaceExporterOptions(mesh_size_edge_um=options.mesh_size_edge_um * options.mesh_scale,
+    settings = PalaceExporterOptions(exterior_padding_um=options.exterior_padding_um,
+                                    mesh_size_edge_um=options.mesh_size_edge_um * options.mesh_scale,
                                     mesh_size_max_um=options.mesh_size_max_um * options.mesh_scale,
                                     order=options.polynomial_order,
                                     outer_boundary='ground' if options.outer_boundary == Boundary.GROUND else 'zero_charge',
@@ -110,6 +111,7 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
     config['Problem']['Output'] = '../postpro'
     metadata = CalibrationInput(outer_boundary=options.outer_boundary,
                                 controls=controls_message(options_message(options).solver_controls))
+    metadata.domain.CopyFrom(mesh.domain)
     metadata.mesh_statistics.mesh_nodes = mesh.node_count
     metadata.mesh_statistics.mesh_tetrahedra = mesh.tetrahedron_count
     for group in mesh.terminals:
