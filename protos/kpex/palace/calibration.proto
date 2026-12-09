@@ -52,7 +52,7 @@ message CalibrationControls {
     // indicator is diagnostic only and must not drive adaptive mesh refinement.
     optional double error_estimator_tolerance = 65;
     repeated EnclosingSurface enclosing_surfaces = 70;
-    // Nonnegative background clearance around the fixed physical stack, on all six sides.
+    // Nonnegative background padding around the fixed physical stack, on all six sides.
     // Independent of the physical DOMAIN_MARGIN / DOMAIN_BOX and of mesh_scale.
     double exterior_padding_um = 80;
 }

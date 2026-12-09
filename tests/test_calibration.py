@@ -68,7 +68,7 @@ def evidence(tmp_path: Path):
                            'Type': 'Electric', 'Center': [0, 0, tag]} for tag in (2, 5, 9)]}}}), encoding='utf-8')
     metadata = CalibrationInput(outer_boundary=Boundary.ZERO_NORMAL_FLUX, surface_charge=True,
                                 controls=controls_message(options_message(PalaceSolveOptions()).solver_controls))
-    from klayout_pex_plugins.gmsh.domain import domain_geometry
+    from kpex.plugin_api.v1.electrostatic_domain import domain_geometry
     from kpex_protobuf.kpex.pex25d.pex25d_units_pb2 import Units
     metadata.domain.CopyFrom(domain_geometry(
         Units(length=Units.LENGTH_UNIT_UM, grid_numerator=1, grid_denominator=1000),
@@ -456,12 +456,12 @@ def test_collector_rejects_inconsistent_numerical_domain(
     assert 'numerical domain' in ' '.join(record.diagnostics)
 
 
-def test_exterior_refinement_changes_only_background_clearance(
+def test_exterior_refinement_changes_only_background_padding(
         evidence: Tuple[Path, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationCase]):
     from types import SimpleNamespace
     from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
     from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
-    from klayout_pex_plugins.gmsh.domain import domain_geometry
+    from kpex.plugin_api.v1.electrostatic_domain import domain_geometry
     root, case, _, pattern = evidence
     path = (root / case.primary_input_path).with_name('calibration-input.pb.json')
     receipt = read_message(path, CalibrationInput())
@@ -493,7 +493,7 @@ def test_exterior_refinement_changes_only_background_clearance(
 
 @pytest.mark.parametrize('values, valid', [((0, 1, 2), True), ((1, 1, 2), False),
                                          ((2, 1, 3), False), ((-1, 0, 1), False)])
-def test_exterior_refinement_uses_distinct_applied_clearances(values: Tuple[float, ...], valid: bool):
+def test_exterior_refinement_uses_distinct_applied_padding(values: Tuple[float, ...], valid: bool):
     from kpex_protobuf.kpex.calibration.qualification_pb2 import (
         CalibrationRefinementAxis as Axis, CalibrationRefinementLevel,
     )
@@ -505,5 +505,6 @@ def test_exterior_refinement_uses_distinct_applied_clearances(values: Tuple[floa
 def test_required_refinements_separate_exterior_from_physical_truncation():
     from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
     assert set(PalaceCalibrationBackend.required_refinement_axes()) == {
-        Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.EXTERIOR_PADDING}
+        Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE,
+        Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING}
     assert Axis.DOMAIN_MARGIN in PalaceCalibrationBackend.supported_refinement_axes()

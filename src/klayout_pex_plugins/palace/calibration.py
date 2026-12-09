@@ -65,7 +65,7 @@ def _statistics(payload: Any) -> CalibrationStatistics:
 def _check_input_deck(primary: Path, metadata: CalibrationInput):
     """Check the external Palace format against the typed preparation receipt."""
     controls = metadata.controls
-    from klayout_pex_plugins.gmsh.domain import validate_domain_geometry
+    from kpex.plugin_api.v1.electrostatic_domain import validate_domain_geometry
     from kpex.plugin_api.v1 import ExportError
     try:
         validate_domain_geometry(metadata.domain, controls.exterior_padding_um)
@@ -215,11 +215,12 @@ class PalaceCalibrationBackend:
 
     @classmethod
     def required_refinement_axes(cls) -> Tuple[int, ...]:
-        return (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.EXTERIOR_PADDING)
+        return (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE,
+                Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING)
 
     @classmethod
     def supported_refinement_axes(cls) -> Tuple[int, ...]:
-        return (*cls.required_refinement_axes(), Axis.DOMAIN_MARGIN)
+        return cls.required_refinement_axes()
 
     def validate_run(self, manifest: CalibrationRunManifest, *, qualification: bool):
         if manifest.solver.name.rsplit(':', 1)[-1] != self.solver_name():
@@ -277,7 +278,7 @@ class PalaceCalibrationBackend:
                 value = controls.mesh_size_edge_um * controls.mesh_scale
                 controls.ClearField('mesh_scale')
             case Axis.EXTERIOR_PADDING:
-                from klayout_pex_plugins.gmsh.domain import grid_um
+                from kpex.plugin_api.v1.electrostatic_domain import grid_um
                 value = float(metadata.domain.exterior_padding_grid * grid_um(metadata.domain.units))
                 controls.ClearField('exterior_padding_um')
                 # Physical geometry stays byte-for-byte identical for this axis.

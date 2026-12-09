@@ -64,7 +64,7 @@ class PalaceExporterOptions(GmshMeshOptions):
     outer_boundary: str = 'zero_charge'
     """
     The domain box: ``zero_charge`` (no field crosses it) or ``ground`` (0 V). Each
-    biases the matrix the other way; a larger field margin shrinks both effects.
+    biases the matrix the other way; larger exterior padding reduces these boundary effects without growing physical materials.
     """
 
     linear_tol: float = 1.0e-8
