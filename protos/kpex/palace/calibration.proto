@@ -23,6 +23,7 @@ syntax = "proto3";
 package kpex.palace;
 
 import "kpex/result/capacitance_matrix.proto";
+import "kpex/result/electrostatic_domain.proto";
 
 // Rectangular closed integration surface outside one rectangular conductor.
 // Clearances are strictly positive physical lengths, independent of mesh_scale.
@@ -51,6 +52,9 @@ message CalibrationControls {
     // indicator is diagnostic only and must not drive adaptive mesh refinement.
     optional double error_estimator_tolerance = 65;
     repeated EnclosingSurface enclosing_surfaces = 70;
+    // Nonnegative background padding around the fixed physical stack, on all six sides.
+    // Independent of the physical DOMAIN_MARGIN / DOMAIN_BOX and of mesh_scale.
+    double exterior_padding_um = 80;
 }
 
 message CalibrationStatistics {
@@ -95,4 +99,5 @@ message CalibrationInput {
     // are retained as diagnostics when enclosing surfaces are requested.
     repeated FluxSurface flux_surfaces = 50;
     repeated FluxSurface direct_flux_surfaces = 60;
+    kpex.result.ElectrostaticDomain domain = 70;
 }

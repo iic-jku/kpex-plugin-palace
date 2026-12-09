@@ -52,3 +52,13 @@ def test_enclosing_options_roundtrip_and_duplicate_names():
         replace(surface, conductor_id='')
 
 
+@pytest.mark.parametrize('padding', [0, 1e-12, .5, 16])
+def test_exterior_padding_has_typed_roundtrip(padding: float):
+    options = PalaceSolveOptions(exterior_padding_um=padding)
+    assert options_from_message(options_message(options)) == options
+
+
+@pytest.mark.parametrize('padding', [-1e-12, float('nan'), float('inf'), True, '1', 10**400])
+def test_invalid_exterior_padding_is_rejected_without_meshing(padding: Any):
+    with pytest.raises(CalibrationError, match='exterior_padding_um'):
+        PalaceSolveOptions(exterior_padding_um=padding)

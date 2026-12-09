@@ -65,6 +65,12 @@ def _statistics(payload: Any) -> CalibrationStatistics:
 def _check_input_deck(primary: Path, metadata: CalibrationInput):
     """Check the external Palace format against the typed preparation receipt."""
     controls = metadata.controls
+    from kpex.plugin_api.v1.electrostatic_domain import validate_domain_geometry
+    from kpex.plugin_api.v1 import ExportError
+    try:
+        validate_domain_geometry(metadata.domain, controls.exterior_padding_um)
+    except ExportError as exc:
+        raise CalibrationError(f'Invalid Palace numerical domain: {exc}') from exc
     options = CalibrationSolveOptions(jobs=1, threads_per_job=1, solver_timeout_seconds=1)
     options.solver_controls.Pack(controls)
     options_from_message(options)
@@ -209,7 +215,8 @@ class PalaceCalibrationBackend:
 
     @classmethod
     def required_refinement_axes(cls) -> Tuple[int, ...]:
-        return (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.DOMAIN_MARGIN)
+        return (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE,
+                Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING)
 
     @classmethod
     def supported_refinement_axes(cls) -> Tuple[int, ...]:
@@ -270,6 +277,11 @@ class PalaceCalibrationBackend:
             case Axis.INITIAL_MESH_SIZE:
                 value = controls.mesh_size_edge_um * controls.mesh_scale
                 controls.ClearField('mesh_scale')
+            case Axis.EXTERIOR_PADDING:
+                from kpex.plugin_api.v1.electrostatic_domain import grid_um
+                value = float(metadata.domain.exterior_padding_grid * grid_um(metadata.domain.units))
+                controls.ClearField('exterior_padding_um')
+                # Physical geometry stays byte-for-byte identical for this axis.
             case Axis.DOMAIN_MARGIN:
                 value = measurement.run.preparation.domain_margin_grid
                 scene.domain.ClearField('box')
@@ -316,10 +328,12 @@ class PalaceCalibrationBackend:
             raise NotImplementedError(f'Palace refinement diagnostics for axis {axis}')
         messages = []
         values = [level.parameter_value for level in levels]
-        increasing = axis == Axis.DOMAIN_MARGIN
-        if any(value <= 0 for value in values) or any(
+        increasing = axis in (Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING)
+        invalid = any(value < 0 if axis == Axis.EXTERIOR_PADDING else value <= 0 for value in values)
+        if invalid or any(
                 not (left < right if increasing else left > right) for left, right in zip(values, values[1:])):
-            messages.append('Refinement controls must be positive and strictly ordered from coarse to fine')
+            sign = 'nonnegative' if axis == Axis.EXTERIOR_PADDING else 'positive'
+            messages.append(f'Refinement controls must be {sign} and strictly ordered from coarse to fine')
         if axis == Axis.INITIAL_MESH_SIZE:
             counts = [_statistics(level.solver_statistics).mesh_tetrahedra for level in levels]
             if not all(counts) or any(left >= right for left, right in zip(counts, counts[1:])):

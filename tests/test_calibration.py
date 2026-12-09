@@ -29,6 +29,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Tuple
 
 import pytest
 from google.protobuf.json_format import MessageToJson
@@ -67,6 +68,11 @@ def evidence(tmp_path: Path):
                            'Type': 'Electric', 'Center': [0, 0, tag]} for tag in (2, 5, 9)]}}}), encoding='utf-8')
     metadata = CalibrationInput(outer_boundary=Boundary.ZERO_NORMAL_FLUX, surface_charge=True,
                                 controls=controls_message(options_message(PalaceSolveOptions()).solver_controls))
+    from kpex.plugin_api.v1.electrostatic_domain import domain_geometry
+    from kpex_protobuf.kpex.pex25d.pex25d_units_pb2 import Units
+    metadata.domain.CopyFrom(domain_geometry(
+        Units(length=Units.LENGTH_UNIT_UM, grid_numerator=1, grid_denominator=1000),
+        (-1000, -1000, 0), (1000, 1000, 10000), 0, 1))
     for tag, name in ((2, 'A'), (5, 'B'), (9, 'subs')):
         terminal = metadata.terminals.add(index=tag, conductor_id=name)
         terminal.lower_bound.CopyFrom(CalibrationInput.PointUm(x=-.5, y=-.5, z=tag-.5))
@@ -245,7 +251,9 @@ def test_refinement_uses_physical_size_and_rejects_changed_receipt(evidence):
 
 
 def test_refinement_statistics_require_actual_mesh_growth():
-    from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis, CalibrationRefinementLevel
+    from kpex_protobuf.kpex.calibration.qualification_pb2 import (
+        CalibrationRefinementAxis as Axis, CalibrationRefinementLevel,
+    )
     from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationStatistics
     levels = [CalibrationRefinementLevel(parameter_value=size) for size in (2, 1, 0.5)]
     for level, count in zip(levels, (10, 20, 40)):
@@ -421,6 +429,82 @@ def test_estimator_control_remains_fixed_during_each_refinement_axis(evidence):
         run_manifest=SimpleNamespace(path='manifest.json')), preparation=SimpleNamespace(domain_margin_grid=20))
     measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene())
     backend = PalaceCalibrationBackend()
-    for axis in (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.DOMAIN_MARGIN):
+    for axis in (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING):
         fixed = controls_message(backend.refinement_controls(measurement, axis).fixed.solver_controls)
         assert fixed.error_estimator_tolerance == 1e-2
+
+
+@pytest.mark.parametrize('defect', ['missing', 'padding', 'extent', 'grid', 'permittivity'])
+def test_collector_rejects_inconsistent_numerical_domain(
+        evidence: Tuple[Path, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationCase], defect: str):
+    root, case, _, _ = evidence
+    path = (root / case.primary_input_path).with_name('calibration-input.pb.json')
+    receipt = read_message(path, CalibrationInput())
+    if defect == 'missing':
+        receipt.ClearField('domain')
+    elif defect == 'padding':
+        receipt.controls.exterior_padding_um = 1
+    elif defect == 'extent':
+        receipt.domain.numerical_extent.lower_left.z -= 1
+    elif defect == 'grid':
+        receipt.domain.units.grid_numerator = 0
+    else:
+        receipt.domain.background_relative_permittivity = 0
+    write_message(path, receipt, replace=True)
+    record = collect(evidence)
+    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert 'numerical domain' in ' '.join(record.diagnostics)
+
+
+def test_exterior_refinement_changes_only_background_padding(
+        evidence: Tuple[Path, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationCase]):
+    from types import SimpleNamespace
+    from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
+    from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
+    from kpex.plugin_api.v1.electrostatic_domain import domain_geometry
+    root, case, _, pattern = evidence
+    path = (root / case.primary_input_path).with_name('calibration-input.pb.json')
+    receipt = read_message(path, CalibrationInput())
+    # A nonempty scene makes accidental normalization of physical extents visible.
+    scene = PEX25DScene()
+    scene.domain.box.lower_left.z = -200
+    scene.domain.box.upper_right.x = 1000
+    scene.domain.applied_margin.x = 500
+    original = scene.SerializeToString(deterministic=True)
+    backend = PalaceCalibrationBackend()
+    fixed = []
+    for padding, applied in ((0, 0), (.0001, .001), (1, 1)):
+        options = PalaceSolveOptions(exterior_padding_um=padding)
+        receipt.controls.CopyFrom(controls_message(options_message(options).solver_controls))
+        receipt.domain.CopyFrom(domain_geometry(receipt.domain.units,
+            (-1000, -1000, 0), (1000, 1000, 10000), padding, 1))
+        write_message(path, receipt, replace=True)
+        manifest = CalibrationRunManifest(options=options_message(options), cases=[case])
+        run = SimpleNamespace(manifest=manifest, root=root, collection=SimpleNamespace(
+            run_manifest=SimpleNamespace(path='manifest.json')))
+        measurement = SimpleNamespace(run=run, pattern=pattern, scene=scene)
+        controls = backend.refinement_controls(measurement, Axis.EXTERIOR_PADDING)
+        assert controls.parameter_value == applied
+        assert controls.scene.SerializeToString(deterministic=True) == original
+        assert scene.SerializeToString(deterministic=True) == original
+        fixed.append(controls.fixed)
+    assert fixed[0] == fixed[1] == fixed[2]
+
+
+@pytest.mark.parametrize('values, valid', [((0, 1, 2), True), ((1, 1, 2), False),
+                                         ((2, 1, 3), False), ((-1, 0, 1), False)])
+def test_exterior_refinement_uses_distinct_applied_padding(values: Tuple[float, ...], valid: bool):
+    from kpex_protobuf.kpex.calibration.qualification_pb2 import (
+        CalibrationRefinementAxis as Axis, CalibrationRefinementLevel,
+    )
+    levels = [CalibrationRefinementLevel(parameter_value=value) for value in values]
+    diagnostics = PalaceCalibrationBackend.refinement_diagnostics(Axis.EXTERIOR_PADDING, levels)
+    assert (not diagnostics) == valid
+
+
+def test_required_refinements_separate_exterior_from_physical_truncation():
+    from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
+    assert set(PalaceCalibrationBackend.required_refinement_axes()) == {
+        Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE,
+        Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING}
+    assert Axis.DOMAIN_MARGIN in PalaceCalibrationBackend.supported_refinement_axes()

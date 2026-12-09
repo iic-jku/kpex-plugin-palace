@@ -71,6 +71,22 @@ jobs:
       with:
         path: kpex-plugin-palace
 
+    # Coordinated development checkouts match the source entries in poetry.lock.
+    # Replace the source lock entries with index packages before release.
+    - name: Checkout matching core domain contract
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex
+        ref: 25f2eca904cbe04c93cc5bcb62376d41382d9523
+        path: kpex
+
+    - name: Checkout matching Gmsh domain support
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex-plugin-gmsh
+        ref: 67d7648e1ff40936d4fbe0cdbcba081187072b07
+        path: kpex-plugin-gmsh
+
     - name: "[🐍] Setup python ${{ matrix.python-version }}"
       uses: actions/setup-python@v7
       with:
@@ -98,10 +114,22 @@ jobs:
         sudo apt-get update
         sudo apt-get install --yes libgl1 libglu1-mesa libgomp1 libxcursor1 libxft2 libxinerama1 libxrender1
 
-    - name: Install locked dependencies
+    - name: Prepare core protobuf and technology data
       run: |
         poetry check --lock
+        poetry install --no-interaction --no-root --no-directory
+        python_exe="$(poetry env info --executable | tr -d '\r')"
+        (
+          cd ../kpex
+          "$python_exe" scripts/build/generate_protobuf.py
+          "$python_exe" scripts/gen_tech_pb kpex_protobuf
+        )
+
+    - name: Install locked coordinated dependencies
+      run: |
         poetry install --no-interaction
+        poetry run python -m pip check
+        poetry run python -c "from kpex.plugin_api.v1.electrostatic_domain import domain_geometry"
 
     - name: Run plugin tests
       run: poetry run pytest --color no -rA
@@ -111,8 +139,32 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        shell: bash
+        working-directory: kpex-plugin-palace
+
     steps:
     - uses: actions/checkout@v7
+      with:
+        path: kpex-plugin-palace
+
+    # Coordinated development checkouts match the source entries in poetry.lock.
+    # Replace the source lock entries with index packages before release.
+    - name: Checkout matching core domain contract
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex
+        ref: 25f2eca904cbe04c93cc5bcb62376d41382d9523
+        path: kpex
+
+    - name: Checkout matching Gmsh domain support
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex-plugin-gmsh
+        ref: 67d7648e1ff40936d4fbe0cdbcba081187072b07
+        path: kpex-plugin-gmsh
+
 
     - name: "[🐍] Setup python"
       uses: actions/setup-python@v7
@@ -137,7 +189,7 @@ jobs:
       uses: actions/upload-artifact@v6
       with:
         name: python-dist
-        path: dist
+        path: kpex-plugin-palace/dist
         retention-days: 7
         if-no-files-found: error
 
