@@ -1,6 +1,6 @@
 [project]
 name = "kpex-plugin-palace"
-version = "0.4.1"
+version = "0.5.0"
 description = "Palace electrostatic input from KPEX PEX25D scenes: capacitance matrices by FEM"
 authors = [{ name = "Martin Köhler", email = "info@martinjankoehler.com" }]
 license = "GPL-3.0-or-later"
@@ -14,8 +14,8 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    "kpex>=0.14.0,<1",
-    "kpex-plugin-gmsh>=0.3.1,<0.4",
+    "kpex>=0.15.0,<1",
+    "kpex-plugin-gmsh>=0.4.0,<0.5",
 ]
 
 [project.urls]
@@ -37,6 +37,13 @@ include = [
     { path = "protos", format = "sdist" },
     { path = "scripts/generate_protobuf.py", format = "sdist" },
 ]
+
+# Resolve the coordinated, unreleased packages from sibling checkouts for development.
+# Published wheel metadata uses the version constraints in project.dependencies above.
+# Replace these source overrides with released index packages before tagging this plugin.
+[tool.poetry.dependencies]
+kpex = {path = "../kpex", develop = false}
+kpex-plugin-gmsh = {path = "../kpex-plugin-gmsh", develop = false}
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"

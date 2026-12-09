@@ -71,6 +71,22 @@ jobs:
       with:
         path: kpex-plugin-palace
 
+    # Coordinated development checkouts match the source entries in poetry.lock.
+    # Replace the source lock entries with index packages before release.
+    - name: Checkout matching core domain contract
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex
+        ref: 25f2eca904cbe04c93cc5bcb62376d41382d9523
+        path: kpex
+
+    - name: Checkout matching Gmsh domain support
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex-plugin-gmsh
+        ref: a7be472dd0067aa9266fcc8f7ed2abdf1e6d9d92
+        path: kpex-plugin-gmsh
+
     - name: "[🐍] Setup python ${{ matrix.python-version }}"
       uses: actions/setup-python@v7
       with:
@@ -98,31 +114,21 @@ jobs:
         sudo apt-get update
         sudo apt-get install --yes libgl1 libglu1-mesa libgomp1 libxcursor1 libxft2 libxinerama1 libxrender1
 
-    - name: Install locked dependencies
+    - name: Prepare core protobuf and technology data
+      run: |
+        python -m pip install 'grpcio-tools>=1.81,<1.82'
+        (
+          cd ../kpex
+          python scripts/build/generate_protobuf.py
+          python scripts/gen_tech_pb kpex_protobuf
+        )
+
+    - name: Install locked coordinated dependencies
       run: |
         poetry check --lock
         poetry install --no-interaction
-
-    # Coordinated source pins for the new domain contract and padding geometry.
-    # Advance dependency floors and locks to their releases before publishing.
-    - name: Install matching core and Gmsh domain support
-      run: |
-        python_exe="$(poetry env info --executable | tr -d '\r')"
-        "$python_exe" --version
-        "$python_exe" -m pip install grpcio-tools==1.81.0
-        git init .ci-core
-        git -C .ci-core remote add origin https://github.com/iic-jku/kpex.git
-        git -C .ci-core fetch --depth 1 origin 53763483193c71df8398dc22759e40e6d0f7946a
-        git -C .ci-core checkout --detach FETCH_HEAD
-        (
-          cd .ci-core
-          "$python_exe" scripts/build/generate_protobuf.py
-          "$python_exe" scripts/gen_tech_pb kpex_protobuf
-        )
-        "$python_exe" -m pip install --no-deps --force-reinstall ./.ci-core
-        "$python_exe" -m pip install --no-deps --force-reinstall \
-          "kpex-plugin-gmsh @ git+https://github.com/iic-jku/kpex-plugin-gmsh.git@c79887fc75eb019f67d79e917a5f987034a79427"
-        "$python_exe" -c "from kpex_protobuf.kpex.result.electrostatic_domain_pb2 import ElectrostaticDomain"
+        poetry run python -m pip check
+        poetry run python -c "from kpex.plugin_api.v1.electrostatic_domain import domain_geometry"
 
     - name: Run plugin tests
       run: poetry run pytest --color no -rA
@@ -132,8 +138,32 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        shell: bash
+        working-directory: kpex-plugin-palace
+
     steps:
     - uses: actions/checkout@v7
+      with:
+        path: kpex-plugin-palace
+
+    # Coordinated development checkouts match the source entries in poetry.lock.
+    # Replace the source lock entries with index packages before release.
+    - name: Checkout matching core domain contract
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex
+        ref: 25f2eca904cbe04c93cc5bcb62376d41382d9523
+        path: kpex
+
+    - name: Checkout matching Gmsh domain support
+      uses: actions/checkout@v7
+      with:
+        repository: iic-jku/kpex-plugin-gmsh
+        ref: a7be472dd0067aa9266fcc8f7ed2abdf1e6d9d92
+        path: kpex-plugin-gmsh
+
 
     - name: "[🐍] Setup python"
       uses: actions/setup-python@v7
@@ -158,7 +188,7 @@ jobs:
       uses: actions/upload-artifact@v6
       with:
         name: python-dist
-        path: dist
+        path: kpex-plugin-palace/dist
         retention-days: 7
         if-no-files-found: error
 

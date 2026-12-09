@@ -4,6 +4,9 @@
 
 ## Usage
 
+This version (`0.5.0`) requires `kpex >= 0.15.0` and
+`kpex-plugin-gmsh >= 0.4.0, < 0.5`.
+
 ```bash
 pip install kpex-plugin-palace
 pex25d export cell.pex25d --to palace --out_dir deck
@@ -86,8 +89,8 @@ kpex calibrate collect --manifest palace-run/manifest.json \
 - Unsupported flux orientations retain energy-only data, which cannot pass qualification without surface-charge evidence
 - The collector does not repair signs or average directed entries
 - Numerical qualification checks linear tolerance, mesh refinement and exterior padding separately
-- `EXTERIOR_PADDING` varies only background clearance, in micrometers; the physical scene stays identical
-- `DOMAIN_MARGIN` remains available for a separate physical stack truncation study
+- `EXTERIOR_PADDING` varies only background padding, in micrometers; the physical scene stays identical
+- `DOMAIN_MARGIN` is required separately to check physical-stack truncation
 
 ### Physical stack and exterior padding
 
@@ -99,7 +102,7 @@ be vacuum. The default is zero; positive padding rounds upward to the scene grid
 The saved `CalibrationInput.domain` is a protobuf `ElectrostaticDomain`: it records
 the fixed stack window, numerical extent, actual grid padding and background
 permittivity. Collection rejects inconsistent receipts. Qualification compares
-actual applied clearances and rejects a padding sweep that changes the scene,
+actual applied padding and rejects a padding sweep that changes the scene,
 material stack, boundary condition or other numerical controls.
 
 For example, solve one prepared manifest with `exterior_padding_um` set to `8`,
