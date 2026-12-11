@@ -77,7 +77,7 @@ jobs:
       uses: actions/checkout@v7
       with:
         repository: iic-jku/kpex
-        ref: 25f2eca904cbe04c93cc5bcb62376d41382d9523
+        ref: 7784cd229b808dafa1200ed575018de3eb20c1cf
         path: kpex
 
     - name: Checkout matching Gmsh domain support
@@ -155,7 +155,7 @@ jobs:
       uses: actions/checkout@v7
       with:
         repository: iic-jku/kpex
-        ref: 25f2eca904cbe04c93cc5bcb62376d41382d9523
+        ref: 7784cd229b808dafa1200ed575018de3eb20c1cf
         path: kpex
 
     - name: Checkout matching Gmsh domain support

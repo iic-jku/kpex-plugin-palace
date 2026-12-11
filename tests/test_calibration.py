@@ -34,8 +34,7 @@ from typing import Tuple
 import pytest
 from google.protobuf.json_format import MessageToJson
 
-from kpex.calibration.artifacts import read_message, write_message
-from kpex.calibration.run_artifacts import artifact_reference
+from kpex.plugin_api.v1.calibration_artifacts import ArtifactError, artifact_reference, read_message, write_message
 from kpex.calibration.validation import CalibrationError
 from kpex.calibration.backend import calibration_backend
 from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase
@@ -173,7 +172,7 @@ def test_cold_saved_options_load_without_mesher(tmp_path: Path):
     code = """
 import sys
 from pathlib import Path
-from kpex.calibration.artifacts import read_message
+from kpex.plugin_api.v1.calibration_artifacts import read_message
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
 value = read_message(Path(sys.argv[1]), CalibrationRunManifest())
 assert value.options.solver_controls.TypeName() == 'kpex.palace.CalibrationControls'
@@ -189,7 +188,7 @@ def test_unknown_plugin_controls_field_is_not_ignored(tmp_path: Path):
     data['options']['solverControls']['inventedControl'] = 1
     path = tmp_path / 'manifest.json'
     path.write_text(json.dumps(data), encoding='utf-8')
-    with pytest.raises(CalibrationError, match='inventedControl'):
+    with pytest.raises(ArtifactError, match='inventedControl'):
         read_message(path, CalibrationRunManifest())
 
 
