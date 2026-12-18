@@ -89,6 +89,11 @@ def solver_identity(executable: str) -> SolverIdentity:
 
 def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOptions,
                  case: CalibrationRunCase) -> Tuple[List[Path], Path]:
+    # Calibration reconstructs the enclosure from uniform padding and solver
+    # controls. Only standalone export preserves a scene's explicit boundary.
+    if hasattr(scene, 'electrical_reference') and scene.HasField('electrical_reference'):
+        raise CalibrationError('Palace calibration does not support ELECTRICAL_REFERENCE. Use standalone export.')
+
     from klayout_pex_plugins.gmsh import write_mesh
     from .exporter import PalaceExporterOptions, PalaceSceneExporter, palace_config
     require_scene_capabilities(PalaceSceneExporter(), scene, 'palace')

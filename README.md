@@ -37,6 +37,10 @@ the reference net and floating identities. Excite the signal with the return
 at zero potential. A floating island needs a separate zero-charge reduction
 of the matrix to determine its potential.
 
+Use standalone export for scenes with `ELECTRICAL_REFERENCE`. Calibration
+preparation rejects these scenes because the collector reconstructs the
+enclosure from uniform padding and the solver controls.
+
 ## Ground openings and electrical identity
 
 Ground openings, retained ground islands and their coatings follow the selected

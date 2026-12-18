@@ -36,6 +36,7 @@ import pytest
 
 from kpex import pex25d
 from kpex.plugin_api.v1 import SceneCapability
+from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 from klayout_pex_plugins.gmsh import GmshSceneExporter
 from klayout_pex_plugins.palace.exporter import PalaceSceneExporter
 from .conftest import DATA
@@ -181,10 +182,12 @@ def test_accounting_is_rejected_before_output(tmp_path: Path, direct: bool):
     assert original.SerializeToString(deterministic=True) == before
 
 
-def test_pcb_ground_is_a_terminal_and_only_the_enclosure_is_grounded(tmp_path: Path):
-    board = pex25d.resolve(pex25d.read_text(b"""PEX25D 1.0 REQUIRES CAPABILITIES FINITE_REFERENCE,DIELECTRIC_SLABS
+def finite_board(*, expanded: bool = True) -> PEX25DScene:
+    enclosure = '-2 -2 -4 UR 8 8 4'
+    window = '0 0 -2 UR 6 6 2' if expanded else enclosure
+    source = f"""PEX25D 1.0 REQUIRES CAPABILITIES FINITE_REFERENCE,DIELECTRIC_SLABS
 UNITS LENGTH um GRID 0.1
-ELECTRICAL_REFERENCE NET return EXTERIOR GROUNDED LL -2 -2 -4 UR 8 8 4
+ELECTRICAL_REFERENCE NET return EXTERIOR GROUNDED LL {enclosure}
 DIELECTRIC_BACKGROUND air PERMITTIVITY 1
 DIELECTRIC_SLAB core PERMITTIVITY 4.5 Z_OFFSETS -1 0
 METAL foil Z_OFFSETS 0 1
@@ -194,8 +197,35 @@ CONDUCTOR C FLOATING
 BOX CONDUCTOR A LAYER foil LL 0 0 UR 1 5
 BOX CONDUCTOR B LAYER foil LL 4 0 UR 5 5
 BOX CONDUCTOR C LAYER foil LL 2 2 UR 3 3
-DOMAIN_BOX LL 0 0 -2 UR 6 6 2
-"""), strict=True)
+DOMAIN_BOX LL {window}
+"""
+    return pex25d.resolve(pex25d.read_text(source.encode('utf-8')), strict=True)
+
+
+@pytest.mark.parametrize('expanded', [False, True], ids=['default-controls', 'explicit-ground'])
+def test_calibration_rejects_finite_reference_before_meshing(tmp_path: Path, expanded: bool):
+    from kpex.plugin_api.v1.calibration import CalibrationError
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
+    from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
+    from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+    from klayout_pex_plugins.palace.options import PalaceSolveOptions
+
+    # Default controls would replace coincident grounded walls with zero flux.
+    # Explicit grounding still cannot reproduce an enlarged enclosure from padding.
+    board = finite_board(expanded=expanded)
+    backend = PalaceCalibrationBackend()
+    options = PalaceSolveOptions(outer_boundary=Boundary.GROUND) if expanded else backend.default_options()
+    case = CalibrationRunCase(case_id='board', log_path='cases/board/solver.log')
+    directory = tmp_path/'cases/board/inputs'
+    with pytest.raises(CalibrationError, match='ELECTRICAL_REFERENCE'):
+        backend.prepare_case(board, directory, options, SolverIdentity(), case)
+    assert not directory.exists()
+    assert not case.outputs
+
+
+def test_pcb_ground_is_a_terminal_and_only_the_enclosure_is_grounded(tmp_path: Path):
+    board = finite_board()
     exporter = PalaceSceneExporter()
     output = str(tmp_path/'deck')
     with pytest.raises(pex25d.ExportError, match='outer_boundary'):
