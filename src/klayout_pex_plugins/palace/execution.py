@@ -121,6 +121,7 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
     metadata.mesh_statistics.mesh_tetrahedra = mesh.tetrahedron_count
     for group in mesh.terminals:
         metadata.terminals.add(index=group.tag, conductor_id=group.name)
+    case.conductor_ids.extend(group.name for group in mesh.terminals)
     record_surfaces(metadata, mesh, bounds, options.enclosing_surfaces, partitions)
     fluxes = flux_configuration(metadata)
     if fluxes:
