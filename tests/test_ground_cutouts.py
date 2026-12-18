@@ -36,6 +36,7 @@ import pytest
 
 from kpex import pex25d
 from kpex.plugin_api.v1 import SceneCapability
+from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 from klayout_pex_plugins.gmsh import GmshSceneExporter
 from klayout_pex_plugins.palace.exporter import PalaceSceneExporter
 from .conftest import DATA
@@ -50,7 +51,6 @@ def scene(floating: bool = False, reference: bool = False) -> Any:
     if reference:
         # The resolved-scene contract permits no ground plane. Independently
         # describe its finite reference frame as a metal polygon with a hole.
-        # The text format itself still requires a GROUND_PLANE declaration.
         result.ClearField('ground_plane')
         layer = result.layers.add(name='bulk', zlow=-400, zhigh=0)
         layer.kind = layer.RESOLVED_LAYER_KIND_METAL
@@ -147,7 +147,9 @@ def test_actual_solver_matches_explicit_finite_reference_frame(tmp_path: Path, f
 def test_capabilities_are_available_without_constructing_exporter():
     with patch.object(PalaceSceneExporter, '__init__', side_effect=AssertionError('constructed')):
         assert PalaceSceneExporter.supported_capabilities() == frozenset({
-            SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY})
+            SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY,
+            SceneCapability.FINITE_REFERENCE, SceneCapability.DIELECTRIC_SLABS,
+            SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS})
 
 
 @pytest.mark.parametrize('declaration', [None, frozenset(SceneCapability)])
@@ -159,7 +161,9 @@ def test_noncallable_mesh_declaration_advertises_no_capabilities(declaration: An
 def test_backend_accounting_support_is_not_forwarded():
     with patch.object(GmshSceneExporter, 'supported_capabilities', return_value=frozenset(SceneCapability)):
         assert PalaceSceneExporter.supported_capabilities() == frozenset({
-            SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY})
+            SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY,
+            SceneCapability.FINITE_REFERENCE, SceneCapability.DIELECTRIC_SLABS,
+            SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS})
 
 
 @pytest.mark.parametrize('direct', [False, True])
@@ -176,3 +180,66 @@ def test_accounting_is_rejected_before_output(tmp_path: Path, direct: bool):
             pex25d.export_with_backend(PalaceSceneExporter(), original, 'palace', str(directory))
     assert not directory.exists()
     assert original.SerializeToString(deterministic=True) == before
+
+
+def finite_board(*, expanded: bool = True) -> PEX25DScene:
+    enclosure = '-2 -2 -4 UR 8 8 4'
+    window = '0 0 -2 UR 6 6 2' if expanded else enclosure
+    source = f"""PEX25D 1.0 REQUIRES CAPABILITIES FINITE_REFERENCE,DIELECTRIC_SLABS
+UNITS LENGTH um GRID 0.1
+ELECTRICAL_REFERENCE NET return EXTERIOR GROUNDED LL {enclosure}
+DIELECTRIC_BACKGROUND air PERMITTIVITY 1
+DIELECTRIC_SLAB core PERMITTIVITY 4.5 Z_OFFSETS -1 0
+METAL foil Z_OFFSETS 0 1
+CONDUCTOR A SIG
+CONDUCTOR B return
+CONDUCTOR C FLOATING
+BOX CONDUCTOR A LAYER foil LL 0 0 UR 1 5
+BOX CONDUCTOR B LAYER foil LL 4 0 UR 5 5
+BOX CONDUCTOR C LAYER foil LL 2 2 UR 3 3
+DOMAIN_BOX LL {window}
+"""
+    return pex25d.resolve(pex25d.read_text(source.encode('utf-8')), strict=True)
+
+
+@pytest.mark.parametrize('expanded', [False, True], ids=['default-controls', 'explicit-ground'])
+def test_calibration_rejects_finite_reference_before_meshing(tmp_path: Path, expanded: bool):
+    from kpex.plugin_api.v1.calibration import CalibrationError
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
+    from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
+    from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+    from klayout_pex_plugins.palace.options import PalaceSolveOptions
+
+    # Default controls would replace coincident grounded walls with zero flux.
+    # Explicit grounding still cannot reproduce an enlarged enclosure from padding.
+    board = finite_board(expanded=expanded)
+    backend = PalaceCalibrationBackend()
+    options = PalaceSolveOptions(outer_boundary=Boundary.GROUND) if expanded else backend.default_options()
+    case = CalibrationRunCase(case_id='board', log_path='cases/board/solver.log')
+    directory = tmp_path/'cases/board/inputs'
+    with pytest.raises(CalibrationError, match='ELECTRICAL_REFERENCE'):
+        backend.prepare_case(board, directory, options, SolverIdentity(), case)
+    assert not directory.exists()
+    assert not case.outputs
+
+
+def test_pcb_ground_is_a_terminal_and_only_the_enclosure_is_grounded(tmp_path: Path):
+    board = finite_board()
+    exporter = PalaceSceneExporter()
+    output = str(tmp_path/'deck')
+    with pytest.raises(pex25d.ExportError, match='outer_boundary'):
+        exporter.export(board, output_dir_path=output, options={'outer_boundary': 'zero_charge'})
+    assert not Path(output).exists()
+    paths = exporter.export(board, output_dir_path=output, options={'mesh_size_edge_um': .5})
+    config = json.loads(Path(paths[0]).read_text(encoding='utf-8'))
+    groups = json.loads(Path(paths[2]).read_text(encoding='utf-8'))
+    assert config['Model']['L0'] == 1e-6
+    mapping = json.loads(Path(paths[3]).read_text(encoding='utf-8'))
+    assert mapping['ground_net'] == 'return'
+    assert [body['name'] for body in mapping['bodies'] if body['kind'] == 'floating-body'] == ['C']
+    assert [item['name'] for item in groups['terminals']] == ['SIG', 'return', 'C']
+    assert config['Boundaries'] == {
+        'Terminal': [{'Index': n, 'Attributes': [n]} for n in (1, 2, 3)],
+        'Ground': {'Attributes': [4]},
+    }

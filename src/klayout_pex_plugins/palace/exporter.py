@@ -39,7 +39,7 @@ import os
 from typing import TYPE_CHECKING, Any, ClassVar, FrozenSet, Dict, List, Mapping, Optional
 
 from kpex.log import info
-from kpex.plugin_api.v1 import PEX25DSceneExporter, SceneCapability, require_scene_capabilities
+from kpex.plugin_api.v1 import ExportError, PEX25DSceneExporter, SceneCapability, require_scene_capabilities
 from klayout_pex_plugins.gmsh import (LENGTH_UNIT_M, GmshMeshOptions, GmshSceneExporter, MeshResult,
                                       parse_options, write_mesh)
 
@@ -101,7 +101,11 @@ class PalaceSceneExporter(PEX25DSceneExporter):
         if not isinstance(capabilities, frozenset) or any(
                 not isinstance(capability, SceneCapability) for capability in capabilities):
             return frozenset()
-        return frozenset({SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY}) & capabilities
+        supported = {SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY}
+        if hasattr(SceneCapability, 'FINITE_REFERENCE'):
+            supported.update({SceneCapability.FINITE_REFERENCE, SceneCapability.DIELECTRIC_SLABS,
+                              SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS})
+        return frozenset(supported) & capabilities
 
     def export(self,
                scene: PEX25DScene,
@@ -113,6 +117,13 @@ class PalaceSceneExporter(PEX25DSceneExporter):
         settings = parse_options(PalaceExporterOptions, options, self.name)
         prefix = prefix or self.default_prefix
         require_scene_capabilities(self, scene, self.name)
+        if hasattr(scene, 'electrical_reference') and scene.HasField('electrical_reference'):
+            reference = scene.electrical_reference
+            if reference.exterior != reference.GROUNDED:
+                raise ExportError('Palace requires a GROUNDED enclosure, not an OPEN exterior')
+            if options is not None and 'outer_boundary' in options and settings.outer_boundary != 'ground':
+                raise ExportError("A GROUNDED enclosure requires outer_boundary='ground'")
+            settings.outer_boundary = 'ground'
         mesh = write_mesh(scene, settings, output_dir_path, prefix)
 
         config_path = os.path.join(output_dir_path, f"{prefix}config.json")
