@@ -23,6 +23,20 @@ cd deck && palace -np 4 config.json
   - terminal *i* is the group with tag *i* in `mesh.json`
 - **In IIC-OSIC-TOOLS:** Palace is in `/foss/tools/bin`. As root, `mpirun` refuses to start, so use `palace -serial config.json`.
 
+## Finite PCB geometry
+
+With a compatible `Gmsh` backend, `ELECTRICAL_REFERENCE` and
+`EXTERIOR GROUNDED` produce a mesh with an explicit grounded enclosure.
+The scene determines the wall positions and sets `outer_boundary` to
+`ground`. A conflicting `zero_charge` request, additional exterior padding
+or an `OPEN` exterior fails before export.
+
+The finite reference copper, signal nets and floating islands retain their
+own matrix axes. Use `mesh.json` for terminal order and `body_names.json` for
+the reference net and floating identities. Excite the signal with the return
+at zero potential. A floating island needs a separate zero-charge reduction
+of the matrix to determine its potential.
+
 ## Ground openings and electrical identity
 
 Ground openings, retained ground islands and their coatings follow the selected
@@ -186,8 +200,14 @@ environment with `kpex>=0.12.0` to avoid registering the same exporters twice.
 
 ## Requirements
 
-- `kpex>=0.14.0,<1` (plugin API `v1` is provisional)
-- `kpex-plugin-gmsh>=0.3.1,<0.4`
+- `kpex>=0.15.0,<1` (plugin API `v1` is provisional)
+- `kpex-plugin-gmsh>=0.4.0,<0.5`
+
+PCB export requires `kpex` and `kpex-plugin-gmsh` with `FINITE_REFERENCE`,
+`DIELECTRIC_SLABS` and `DIELECTRIC_SLAB_FOOTPRINTS`. CI pins the matching
+revisions in `.github/workflows/ci.yml`. Publish the core first and the mesh
+plugin second. Before tagging this plugin, replace the sibling source overrides
+with dependencies on those releases.
 
 ## Development
 
