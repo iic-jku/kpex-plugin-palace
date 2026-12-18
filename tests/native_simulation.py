@@ -22,39 +22,36 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Shared native execution and verified collection for simulation tests."""
+"""Shared native execution and repeated offline collection for simulation tests."""
 
 from pathlib import Path
 import subprocess
 
-from kpex.plugin_api.v1.calibration_artifacts import artifact_reference
-from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase
-from kpex_protobuf.kpex.calibration.solving_pb2 import (
-    CalibrationCaseResult, CalibrationRunCase, CalibrationRunCheckpoint,
-)
+from kpex.plugin_api.v1.artifacts import artifact_reference
+from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunCase, SolverRunCaseResult, SolverRunCheckpoint
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
-from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+from klayout_pex_plugins.palace.field_solver import PalaceBackend
 from klayout_pex_plugins.palace.options import PalaceSolveOptions
 
 
-def solve_and_collect(root: Path, case: CalibrationRunCase, options: PalaceSolveOptions,
-                       backend: PalaceCalibrationBackend, solver: SolverIdentity) -> CalibrationCaseResult:
+def solve_and_collect(root: Path, case: SolverRunCase, options: PalaceSolveOptions,
+                       backend: PalaceBackend, solver: SolverIdentity) -> SolverRunCaseResult:
     primary = root / case.primary_input_path
     log = root / case.log_path
     with log.open('w', encoding='utf-8') as stream:
         result = subprocess.run(backend.execution_arguments(case, solver, root, options),
                                 cwd=primary.parent, stdout=stream, stderr=subprocess.STDOUT, timeout=180)
     assert result.returncode == 0, log.read_text(encoding='utf-8')
-    checkpoint = CalibrationRunCheckpoint(case_id=case.case_id, log=artifact_reference(log, root))
+    checkpoint = SolverRunCheckpoint(case_id=case.case_id, log=artifact_reference(log, root))
     for output in case.outputs:
         path = root / output.path
         if path.is_file():
             checkpoint.outputs.add(artifact=artifact_reference(path, root), role=output.role)
-    pattern = CalibrationCase(id=case.case_id)
-    pattern.measurement.conductor_order.extend(['A', 'B'])
-    pattern.measurement.reference.profile = 'subs'
-    record = CalibrationCaseResult(case_id=case.case_id)
-    backend.collect_result(case, checkpoint, pattern, root, solver.version, record)
-    assert record.status == CalibrationCaseResult.COLLECTED, record.diagnostics
-    backend.verify_result(case, checkpoint, pattern, root, record, solver.version)
-    return record
+    records = []
+    # Collection runs offline: collecting the saved evidence again gives the same record.
+    for _ in range(2):
+        records.append(SolverRunCaseResult(case_id=case.case_id))
+        backend.collect_result(case, checkpoint, root, solver, options, ('A', 'B', 'subs'), records[-1])
+    assert records[0].status == SolverRunCaseResult.COLLECTED, records[0].diagnostics
+    assert records[1] == records[0]
+    return records[0]

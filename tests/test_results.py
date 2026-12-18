@@ -34,21 +34,21 @@ from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBounda
 
 from .native_reports import reports
 
-def test_energy_mapping_and_ground_selection(tmp_path: Path):
+def test_energy_mapping_keeps_terminal_order(tmp_path: Path):
     energy, _, _ = reports(tmp_path)
-    native, measured = read_matrix(energy, {2: 'A', 5: 'B', 9: 'subs'}, ['B', 'A'], 'subs', Boundary.GROUND)
+    # The requested identities are a set; the native order is the terminal order.
+    native = read_matrix(energy, {2: 'A', 5: 'B', 9: 'subs'}, ['subs', 'B', 'A'], Boundary.GROUND)
     assert list(native.conductor_ids) == ['A', 'B', 'subs']
     assert list(native.native_labels) == ['2', '5', '9']
     assert [list(row.values) for row in native.rows] == [[3e-15, -2e-15, -1e-15], [-2e-15, 5e-15, -3e-15], [-1e-15, -3e-15, 4e-15]]
-    assert [list(row.values) for row in measured.rows] == [[5e-15, -2e-15], [-2e-15, 3e-15]]
-    assert list(measured.grounded_conductor_ids) == ['subs']
-    assert measured.boundary_conditions.outer_boundary == Boundary.GROUND
+    assert native.conductor_selection == native.ALL_CONDUCTORS
+    assert native.boundary_conditions.outer_boundary == Boundary.GROUND
 
 
 def test_charge_voltage_normalization_preserves_reciprocity_error(tmp_path: Path):
     _, flux, voltage = reports(tmp_path)
-    native, _ = read_matrix(flux, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'subs',
-                            Boundary.ZERO_NORMAL_FLUX, excitation_path=voltage)
+    native = read_matrix(flux, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs'],
+                         Boundary.ZERO_NORMAL_FLUX, excitation_path=voltage)
     expected = [[3.1e-15, -2e-15, -1.2e-15], [-2e-15, 5e-15, -3e-15], [-1.1e-15, -3e-15, 4.2e-15]]
     for row, values in zip(native.rows, expected, strict=True):
         assert list(row.values) == pytest.approx(values, rel=1e-14, abs=0)
@@ -65,7 +65,7 @@ def test_malformed_native_output_rejected(tmp_path: Path, before: str, after: st
     energy, _, _ = reports(tmp_path)
     energy.write_text(energy.read_text(encoding='utf-8').replace(before, after), encoding='utf-8')
     with pytest.raises(PalaceResultError):
-        read_matrix(energy, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'subs', Boundary.GROUND)
+        read_matrix(energy, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs'], Boundary.GROUND)
 
 
 @pytest.mark.parametrize('value', ['0', 'nan', 'inf', '1e-320'])
@@ -76,17 +76,19 @@ def test_invalid_excitation_and_overflow_rejected(tmp_path: Path, value: str):
     if value == '1e-320':
         flux.write_text(flux.read_text(encoding='utf-8').replace('6.2e-15', '1'), encoding='utf-8')
     with pytest.raises(PalaceResultError):
-        read_matrix(flux, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'subs', Boundary.GROUND, excitation_path=voltage)
+        read_matrix(flux, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs'], Boundary.GROUND, excitation_path=voltage)
 
 
-@pytest.mark.parametrize('terminals,signals,ground,boundary', [
-    ({2: 'A', 5: 'A', 9: 'subs'}, ['A'], 'subs', Boundary.GROUND),
-    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'A'], 'subs', Boundary.GROUND),
-    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'A', Boundary.GROUND),
-    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'subs', Boundary.OPEN_DOMAIN),
-    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'subs', 0),
+# Identities: repeated terminal, repeated, missing and unknown requested conductor.
+@pytest.mark.parametrize('terminals,conductor_ids,boundary', [
+    ({2: 'A', 5: 'A', 9: 'subs'}, ['A', 'subs'], Boundary.GROUND),
+    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'A', 'B', 'subs'], Boundary.GROUND),
+    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], Boundary.GROUND),
+    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs', 'C'], Boundary.GROUND),
+    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs'], Boundary.OPEN_DOMAIN),
+    ({2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs'], 0),
 ])
-def test_invalid_mapping_or_boundary_rejected(tmp_path: Path, terminals, signals, ground: str, boundary: int):
+def test_invalid_mapping_or_boundary_rejected(tmp_path: Path, terminals, conductor_ids, boundary: int):
     energy, _, _ = reports(tmp_path)
     with pytest.raises(PalaceResultError):
-        read_matrix(energy, terminals, signals, ground, boundary)
+        read_matrix(energy, terminals, conductor_ids, boundary)

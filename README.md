@@ -70,10 +70,11 @@ The mesh options of kpex-plugin-gmsh, plus:
 
 Pass them with `pex25d export --option NAME=VALUE` or `options={...}` in Python.
 
-## Calibration backend
+## Field-solver backend
 
-The calibration backend is being prepared alongside KPEX's external-backend API.
-It runs electrostatic cases, retains native evidence, and supports offline collection:
+The field-solver backend, registered as `palace` in `kpex.field_solvers.v1`, prepares
+electrostatic cases for KPEX to run and collects their native matrices offline.
+It also qualifies calibration measurements:
 
 ```bash
 kpex calibrate solve --manifest patterns/manifest.json \
@@ -106,6 +107,7 @@ kpex calibrate collect --manifest palace-run/manifest.json \
 - Rectangular conductor prisms also receive directed surface-charge measurements, normalized by each recorded excitation voltage
 - Unsupported flux orientations retain energy-only data, which cannot pass qualification without surface-charge evidence
 - The collector does not repair signs or average directed entries
+- Each matrix has all conductors of the case, the finite ground included; calibration selects the measured submatrix
 - Numerical qualification checks linear tolerance, mesh refinement and exterior padding separately
 - `EXTERIOR_PADDING` varies only background padding, in micrometers; the physical scene stays identical
 - `DOMAIN_MARGIN` is required separately to check physical-stack truncation
