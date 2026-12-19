@@ -106,12 +106,16 @@ def evidence(tmp_path: Path):
 CONDUCTORS = ('A', 'B', 'subs')
 
 
-def collect(evidence, conductor_ids: Tuple[str, ...] = CONDUCTORS) -> SolverRunCaseResult:
+def collect(evidence, conductor_ids: Tuple[str, ...] = CONDUCTORS,
+            options: PalaceSolveOptions = PalaceSolveOptions()) -> SolverRunCaseResult:
     root, case, checkpoint, pattern = evidence
     record = SolverRunCaseResult(case_id='example')
     PalaceBackend().collect_result(case, checkpoint, root, SolverIdentity(name='palace', version='v-test'),
-                                   PalaceSolveOptions(), conductor_ids, record)
+                                   options, conductor_ids, record)
     return record
+
+
+ENCLOSING_A = EnclosingSurfaceOptions('A', .1, .1, .1)
 
 
 def test_collect_native_energy_and_directed_charge(evidence):
@@ -124,6 +128,26 @@ def test_collect_native_energy_and_directed_charge(evidence):
     assert all(list(item.native_matrix.conductor_ids) == list(CONDUCTORS) for item in result.evaluations)
     assert not any(item.HasField('measured_matrix') for item in result.evaluations)
     assert collect(evidence) == result
+
+
+# Collection without qualification must not attribute a matrix to other numerical controls
+# than those of its preparation. The polynomial order is part of the deck, the mesh scale only
+# of the receipt. Scheduling options are no numerical controls and may differ between runs.
+@pytest.mark.parametrize('options, collected', [
+    (PalaceSolveOptions(), True),
+    (PalaceSolveOptions(threads_per_job=2, solver_timeout_seconds=7), True),
+    (PalaceSolveOptions(polynomial_order=2), False),
+    (PalaceSolveOptions(mesh_scale=.5), False),
+])
+def test_collection_requires_the_prepared_numerical_controls(evidence, options: PalaceSolveOptions,
+                                                            collected: bool):
+    result = collect(evidence, options=options)
+    if collected:
+        assert result.status == SolverRunCaseResult.COLLECTED, result.diagnostics
+    else:
+        assert result.status == SolverRunCaseResult.INVALID_RESULT
+        assert 'other numerical controls than requested' in result.diagnostics[0]
+        assert not result.evaluations
 
 
 # A missing, unknown or repeated identity would mislabel or drop a matrix axis.
@@ -306,8 +330,10 @@ def enclosed_evidence(evidence):
     root, case, checkpoint, pattern = evidence
     path = root / 'cases/example/inputs/calibration-input.pb.json'
     metadata = read_message(path, CalibrationInput())
-    metadata.controls.enclosing_surfaces.add(conductor_id='A', lateral_clearance_um=.1,
-                                            below_clearance_um=.1, above_clearance_um=.1)
+    metadata.controls.enclosing_surfaces.add(conductor_id=ENCLOSING_A.conductor_id,
+                                            lateral_clearance_um=ENCLOSING_A.lateral_clearance_um,
+                                            below_clearance_um=ENCLOSING_A.below_clearance_um,
+                                            above_clearance_um=ENCLOSING_A.above_clearance_um)
     metadata.direct_flux_surfaces.extend(metadata.flux_surfaces)
     metadata.direct_flux_surfaces[0].index = 20
     selected = metadata.flux_surfaces[0]
@@ -328,12 +354,15 @@ def enclosed_evidence(evidence):
     return evidence
 
 
+ENCLOSED_OPTIONS = PalaceSolveOptions(enclosing_surfaces=(ENCLOSING_A,))
+
+
 def test_collect_selected_surface_preserves_direct_diagnostics(enclosed_evidence):
-    result = collect(enclosed_evidence)
+    result = collect(enclosed_evidence, options=ENCLOSED_OPTIONS)
     assert result.status == SolverRunCaseResult.COLLECTED, result.diagnostics
     assert result.evaluations[1].native_matrix.rows[0].values[2] == pytest.approx(-1.2e-15, rel=1e-14, abs=0)
     assert 'direct conductor-surface diagnostics' in result.diagnostics[0]
-    assert collect(enclosed_evidence) == result
+    assert collect(enclosed_evidence, options=ENCLOSED_OPTIONS) == result
 
 
 @pytest.mark.parametrize('defect', ['clearance', 'center', 'attribute', 'shared-attribute',
@@ -342,8 +371,11 @@ def test_enclosing_receipt_cannot_relabel_native_evidence(enclosed_evidence, def
     root, case, checkpoint, pattern = enclosed_evidence
     path = root / 'cases/example/inputs/calibration-input.pb.json'
     metadata = read_message(path, CalibrationInput())
+    options = ENCLOSED_OPTIONS
     if defect == 'clearance':
         metadata.controls.enclosing_surfaces[0].above_clearance_um *= 2
+        # Requesting the changed receipt leaves its disagreement with the deck to detect.
+        options = PalaceSolveOptions(enclosing_surfaces=(replace(ENCLOSING_A, above_clearance_um=.2),))
     elif defect == 'center':
         metadata.flux_surfaces[0].orientation_center.z += .01
     elif defect == 'attribute':
@@ -357,8 +389,9 @@ def test_enclosing_receipt_cannot_relabel_native_evidence(enclosed_evidence, def
     else:
         metadata.terminals[0].ClearField('lower_bound')
     write_message(path, metadata, replace=True)
-    result = collect(enclosed_evidence)
+    result = collect(enclosed_evidence, options=options)
     assert result.status == SolverRunCaseResult.INVALID_RESULT
+    assert 'other numerical controls than requested' not in ' '.join(result.diagnostics)
     assert not result.evaluations
 
 
@@ -393,7 +426,8 @@ def test_collector_checks_estimator_control_presence_and_value(evidence, value):
         linear['EstimatorTol'] = value
     write_message(receipt_path, metadata, replace=True)
     primary.write_text(json.dumps(config), encoding='utf-8')
-    record = collect(evidence)
+    options = PalaceSolveOptions(error_estimator_tolerance=value)
+    record = collect(evidence, options=options)
     assert record.status == SolverRunCaseResult.COLLECTED, record.diagnostics
     # An unrecorded setting must not become trusted numerical evidence.
     if value is None:
@@ -401,7 +435,7 @@ def test_collector_checks_estimator_control_presence_and_value(evidence, value):
     else:
         del linear['EstimatorTol']
     primary.write_text(json.dumps(config), encoding='utf-8')
-    record = collect(evidence)
+    record = collect(evidence, options=options)
     assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert 'error-estimator tolerance' in ' '.join(record.diagnostics)
 
@@ -452,10 +486,13 @@ def test_collector_rejects_inconsistent_numerical_domain(
     root, case, _, _ = evidence
     path = (root / case.primary_input_path).with_name('calibration-input.pb.json')
     receipt = read_message(path, CalibrationInput())
+    options = PalaceSolveOptions()
     if defect == 'missing':
         receipt.ClearField('domain')
     elif defect == 'padding':
         receipt.controls.exterior_padding_um = 1
+        # Requesting the changed receipt leaves its disagreement with the domain to detect.
+        options = PalaceSolveOptions(exterior_padding_um=1)
     elif defect == 'extent':
         receipt.domain.numerical_extent.lower_left.z -= 1
     elif defect == 'grid':
@@ -463,7 +500,7 @@ def test_collector_rejects_inconsistent_numerical_domain(
     else:
         receipt.domain.background_relative_permittivity = 0
     write_message(path, receipt, replace=True)
-    record = collect(evidence)
+    record = collect(evidence, options=options)
     assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert 'numerical domain' in ' '.join(record.diagnostics)
 
