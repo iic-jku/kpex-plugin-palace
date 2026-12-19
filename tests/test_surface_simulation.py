@@ -65,6 +65,8 @@ def test_preparation_records_selected_and_direct_surfaces(prepared_surfaces: Tup
     root, case, options = prepared_surfaces
     receipt = read_message(root / 'cases/example/inputs/calibration-input.pb.json', CalibrationInput())
     assert [(t.index, t.conductor_id) for t in receipt.terminals] == [(1, 'subs'), (2, 'A'), (3, 'B')]
+    # Collection needs exactly these conductors; KPEX checks them before running Palace.
+    assert list(case.conductor_ids) == ['subs', 'A', 'B']
     assert [(s.index, s.boundary_attribute) for s in receipt.flux_surfaces] == [(1, 1), (2, 5), (3, 6)]
     assert [(s.index, s.boundary_attribute) for s in receipt.direct_flux_surfaces] == [(1, 1), (7, 2), (8, 3)]
     assert receipt.flux_surfaces[1].lower_bound.z == .3
