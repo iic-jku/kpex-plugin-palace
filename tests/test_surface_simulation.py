@@ -32,24 +32,25 @@ from typing import Tuple
 
 import pytest
 
-from kpex.plugin_api.v1.calibration_artifacts import artifact_reference, read_message, write_message
-from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
+from kpex.plugin_api.v1.artifacts import artifact_reference, read_message, write_message
+from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunCase
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation as Derivation
-from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+from klayout_pex_plugins.palace.field_solver import PalaceBackend
 from klayout_pex_plugins.palace.execution import prepare_case
 from klayout_pex_plugins.palace.options import EnclosingSurfaceOptions, PalaceSolveOptions
 from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationInput
 from klayout_pex_plugins.palace.results import read_matrix
+from kpex.common.capacitance_evaluation import grounded_principal_submatrix
 from .conftest import load_scene
 from .native_simulation import solve_and_collect
 
 
 @pytest.fixture(scope='module')
-def prepared_surfaces(tmp_path_factory: pytest.TempPathFactory) -> Tuple[Path, CalibrationRunCase, PalaceSolveOptions]:
+def prepared_surfaces(tmp_path_factory: pytest.TempPathFactory) -> Tuple[Path, SolverRunCase, PalaceSolveOptions]:
     root = tmp_path_factory.mktemp('enclosing-surfaces')
     directory = root / 'cases/example/inputs'
     directory.mkdir(parents=True)
-    case = CalibrationRunCase(case_id='example', log_path='cases/example/solver.log')
+    case = SolverRunCase(case_id='example', log_path='cases/example/solver.log')
     options = PalaceSolveOptions(mesh_size_edge_um=.1, mesh_size_max_um=.6, polynomial_order=3,
         error_estimator_tolerance=1e-6,
         enclosing_surfaces=(EnclosingSurfaceOptions('A', .15, .2, .1),
@@ -60,10 +61,12 @@ def prepared_surfaces(tmp_path_factory: pytest.TempPathFactory) -> Tuple[Path, C
     return root, case, options
 
 
-def test_preparation_records_selected_and_direct_surfaces(prepared_surfaces: Tuple[Path, CalibrationRunCase, PalaceSolveOptions]):
+def test_preparation_records_selected_and_direct_surfaces(prepared_surfaces: Tuple[Path, SolverRunCase, PalaceSolveOptions]):
     root, case, options = prepared_surfaces
     receipt = read_message(root / 'cases/example/inputs/calibration-input.pb.json', CalibrationInput())
     assert [(t.index, t.conductor_id) for t in receipt.terminals] == [(1, 'subs'), (2, 'A'), (3, 'B')]
+    # Collection needs exactly these conductors; KPEX checks them before running Palace.
+    assert list(case.conductor_ids) == ['subs', 'A', 'B']
     assert [(s.index, s.boundary_attribute) for s in receipt.flux_surfaces] == [(1, 1), (2, 5), (3, 6)]
     assert [(s.index, s.boundary_attribute) for s in receipt.direct_flux_surfaces] == [(1, 1), (7, 2), (8, 3)]
     assert receipt.flux_surfaces[1].lower_bound.z == .3
@@ -79,22 +82,24 @@ def test_preparation_records_selected_and_direct_surfaces(prepared_surfaces: Tup
 @pytest.mark.slow
 @pytest.mark.skipif(shutil.which('palace') is None, reason='Palace executable is not installed')
 def test_solve_collect_and_verify_enclosing_surface_charge(
-        prepared_surfaces: Tuple[Path, CalibrationRunCase, PalaceSolveOptions], tmp_path: Path):
+        prepared_surfaces: Tuple[Path, SolverRunCase, PalaceSolveOptions], tmp_path: Path):
     root, case, options = prepared_surfaces
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     solver = backend.solver_identity('palace')
     primary = root / case.primary_input_path
     record = solve_and_collect(root, case, options, backend, solver)
     assert [item.derivation for item in record.evaluations] == [Derivation.FIELD_ENERGY, Derivation.SURFACE_CHARGE]
-    energy, charge = (item.measured_matrix for item in record.evaluations)
+    # Hold the finite ground at zero, as calibration does with the native matrices.
+    energy, charge = (grounded_principal_submatrix(item.native_matrix, ['A', 'B'], ['subs'])
+                      for item in record.evaluations)
     for row, column in ((0, 1), (1, 0)):
         expected = energy.rows[row].values[column]
         assert expected < 0
         assert abs(charge.rows[row].values[column] - expected) <= max(2e-18, .02 * abs(expected))
     # The diagnostic matrix is still independently readable from the same raw CSV.
     receipt = read_message(primary.with_name('calibration-input.pb.json'), CalibrationInput())
-    direct, _ = read_matrix(primary.parent.parent / 'postpro/surface-F.csv',
-        {t.index: t.conductor_id for t in receipt.terminals}, ['A', 'B'], 'subs', receipt.outer_boundary,
+    direct = read_matrix(primary.parent.parent / 'postpro/surface-F.csv',
+        {t.index: t.conductor_id for t in receipt.terminals}, ['A', 'B', 'subs'], receipt.outer_boundary,
         excitation_path=primary.parent.parent / 'postpro/terminal-V.csv',
         flux_indices={s.terminal_index: s.index for s in receipt.direct_flux_surfaces},
         declared_flux_indices={s.index for s in (*receipt.flux_surfaces, *receipt.direct_flux_surfaces)})
@@ -114,7 +119,7 @@ def test_solve_collect_and_verify_enclosing_surface_charge(
     relaxed_receipt = read_message(receipt_path, CalibrationInput())
     relaxed_receipt.controls.error_estimator_tolerance = 1e-2
     write_message(receipt_path, relaxed_receipt, replace=True)
-    relaxed_case = CalibrationRunCase()
+    relaxed_case = SolverRunCase()
     relaxed_case.CopyFrom(case)
     del relaxed_case.inputs[:]
     relaxed_case.inputs.extend(artifact_reference(relaxed_root / item.path, relaxed_root) for item in case.inputs)

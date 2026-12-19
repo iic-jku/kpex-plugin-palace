@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 
-from kpex.plugin_api.v1.calibration import CalibrationError
+from kpex.plugin_api.v1.field_solver import FieldSolverError
 from klayout_pex_plugins.palace.options import (
     EnclosingSurfaceOptions, PalaceSolveOptions, options_message, options_from_message,
 )
@@ -38,7 +38,7 @@ from klayout_pex_plugins.palace.options import (
 @pytest.mark.parametrize('name', ['lateral_clearance_um', 'below_clearance_um', 'above_clearance_um'])
 @pytest.mark.parametrize('value', [0, -1e-12, float('nan'), float('inf'), True, '0.1', 10**400])
 def test_invalid_clearance_is_rejected_without_meshing(name: str, value: Any):
-    with pytest.raises(CalibrationError, match='finite and positive'):
+    with pytest.raises(FieldSolverError, match='finite and positive'):
         replace(EnclosingSurfaceOptions('A', .1, .1, .1), **{name: value})
 
 
@@ -46,9 +46,9 @@ def test_enclosing_options_roundtrip_and_duplicate_names():
     surface = EnclosingSurfaceOptions('A', .5, .5, .1)
     options = PalaceSolveOptions(enclosing_surfaces=(surface,))
     assert options_from_message(options_message(options)) == options
-    with pytest.raises(CalibrationError, match='repeat'):
+    with pytest.raises(FieldSolverError, match='repeat'):
         PalaceSolveOptions(enclosing_surfaces=(surface, surface))
-    with pytest.raises(CalibrationError, match='conductor_id'):
+    with pytest.raises(FieldSolverError, match='conductor_id'):
         replace(surface, conductor_id='')
 
 
@@ -60,5 +60,5 @@ def test_exterior_padding_has_typed_roundtrip(padding: float):
 
 @pytest.mark.parametrize('padding', [-1e-12, float('nan'), float('inf'), True, '1', 10**400])
 def test_invalid_exterior_padding_is_rejected_without_meshing(padding: Any):
-    with pytest.raises(CalibrationError, match='exterior_padding_um'):
+    with pytest.raises(FieldSolverError, match='exterior_padding_um'):
         PalaceSolveOptions(exterior_padding_um=padding)

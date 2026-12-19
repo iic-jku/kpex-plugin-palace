@@ -24,8 +24,8 @@ repository = "https://github.com/iic-jku/kpex-plugin-palace"
 [project.entry-points."klayout_pex.exporters.v1"]
 palace = "klayout_pex_plugins.palace:create_exporter"
 
-[project.entry-points."kpex.calibration_backends.v1"]
-palace = "klayout_pex_plugins.palace.calibration:create_calibration_backend"
+[project.entry-points."kpex.field_solvers.v1"]
+palace = "klayout_pex_plugins.palace.field_solver:create_backend"
 
 [project.entry-points."kpex.protobuf_messages.v1"]
 "kpex.palace.CalibrationControls" = "klayout_pex_plugins.palace.protobuf.calibration_pb2:CalibrationControls"

@@ -22,7 +22,7 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Palace calibration execution, offline collection and refinement evidence."""
+"""Palace field-solver backend: offline collection and calibration refinement evidence."""
 
 import hashlib
 import json
@@ -33,18 +33,18 @@ from typing import List, Sequence, Tuple, TYPE_CHECKING
 from google.protobuf.any_pb2 import Any
 from google.protobuf.message import DecodeError
 
-from kpex.plugin_api.v1.calibration import CalibrationError, RefinementControls, SolveOptions
-from kpex.plugin_api.v1.calibration_artifacts import artifact_path, read_message, artifact_reference
-from kpex_protobuf.kpex.calibration.solving_pb2 import (
-    CalibrationCaseResult, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationRunManifest, CalibrationSolveOptions,
+from kpex.plugin_api.v1.artifacts import artifact_path, read_message, artifact_reference
+from kpex.plugin_api.v1.calibration import CalibrationError, RefinementControls
+from kpex.plugin_api.v1.field_solver import FieldSolverError, SolveOptions
+from kpex_protobuf.kpex.result.solver_run_pb2 import (
+    SolverRunCase, SolverRunCaseResult, SolverRunCheckpoint, SolverRunOptions,
 )
-from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis, CalibrationRefinementLevel
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation as Derivation
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
 from .options import PalaceSolveOptions, controls_message, options_message, options_from_message
-from .protobuf.calibration_pb2 import CalibrationInput, CalibrationStatistics
+from .protobuf.calibration_pb2 import CalibrationControls, CalibrationInput, CalibrationStatistics
 from .results import PalaceResultError, read_matrix
 from .surfaces import flux_configuration
 
@@ -56,9 +56,9 @@ def _statistics(payload: Any) -> CalibrationStatistics:
     result = CalibrationStatistics()
     try:
         if not payload.Unpack(result):
-            raise CalibrationError('Palace requires typed CalibrationStatistics')
+            raise FieldSolverError('Palace requires typed CalibrationStatistics')
     except DecodeError as exc:
-        raise CalibrationError('Invalid Palace statistics payload') from exc
+        raise FieldSolverError('Invalid Palace statistics payload') from exc
     return result
 
 
@@ -70,8 +70,8 @@ def _check_input_deck(primary: Path, metadata: CalibrationInput):
     try:
         validate_domain_geometry(metadata.domain, controls.exterior_padding_um)
     except ExportError as exc:
-        raise CalibrationError(f'Invalid Palace numerical domain: {exc}') from exc
-    options = CalibrationSolveOptions(jobs=1, threads_per_job=1, solver_timeout_seconds=1)
+        raise FieldSolverError(f'Invalid Palace numerical domain: {exc}') from exc
+    options = SolverRunOptions(jobs=1, threads_per_job=1, solver_timeout_seconds=1)
     options.solver_controls.Pack(controls)
     options_from_message(options)
     try:
@@ -82,16 +82,16 @@ def _check_input_deck(primary: Path, metadata: CalibrationInput):
                 or linear['Type'] != 'BoomerAMG' or linear['KSPType'] != 'CG'
                 or linear['Tol'] != controls.linear_solver_tolerance
                 or linear['MaxIts'] != controls.linear_solver_max_iterations):
-            raise CalibrationError('Palace input deck differs from its recorded numerical controls')
+            raise FieldSolverError('Palace input deck differs from its recorded numerical controls')
         explicit_estimator = controls.HasField('error_estimator_tolerance')
         if (('EstimatorTol' in linear) != explicit_estimator or (explicit_estimator and (
                 isinstance(linear['EstimatorTol'], bool)
                 or linear['EstimatorTol'] != controls.error_estimator_tolerance))):
-            raise CalibrationError('Palace error-estimator tolerance differs from its recorded control')
+            raise FieldSolverError('Palace error-estimator tolerance differs from its recorded control')
         refinement = config['Model'].get('Refinement', {})
         if not isinstance(refinement, dict) or type(refinement.get('MaxIts', 0)) is not int \
                 or refinement.get('MaxIts', 0) != 0:
-            raise CalibrationError('Palace calibration requires a fixed mesh; adaptive refinement is unsupported')
+            raise FieldSolverError('Palace requires a fixed mesh; adaptive refinement is unsupported')
         from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
         boundaries = config['Boundaries']
         selected = 'Ground' if controls.outer_boundary == Boundary.GROUND else 'ZeroCharge'
@@ -103,57 +103,60 @@ def _check_input_deck(primary: Path, metadata: CalibrationInput):
                 or tags.intersection(exterior) or len(terminals) != len(tags)
                 or {item['Index'] for item in terminals} != tags
                 or any(item['Attributes'] != [item['Index']] for item in terminals)):
-            raise CalibrationError('Palace input boundary conditions or terminals differ from the preparation')
+            raise FieldSolverError('Palace input boundary conditions or terminals differ from the preparation')
         fluxes = boundaries.get('Postprocessing', {}).get('SurfaceFlux', [])
         expected_fluxes = flux_configuration(metadata)
         if fluxes != expected_fluxes or any(
                 isinstance(item['Index'], bool) or any(isinstance(v, bool) for v in item['Attributes'])
                 or any(isinstance(v, bool) for v in item['Center']) for item in fluxes):
-            raise CalibrationError('Palace flux measurements differ from their recorded integration surfaces')
+            raise FieldSolverError('Palace flux measurements differ from their recorded integration surfaces')
         if any(s.boundary_attribute in exterior for s in metadata.flux_surfaces):
-            raise CalibrationError('Palace charge integration cannot use the exterior boundary')
+            raise FieldSolverError('Palace charge integration cannot use the exterior boundary')
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
-        raise CalibrationError(f"Cannot validate Palace input deck '{primary}': {exc}") from exc
+        raise FieldSolverError(f"Cannot validate Palace input deck '{primary}': {exc}") from exc
 
 
-def _collect(case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint, pattern: CalibrationCase,
-             root: Path, version: str) -> CalibrationCaseResult:
+def _collect(case: SolverRunCase, checkpoint: SolverRunCheckpoint, root: Path, version: str,
+             controls: CalibrationControls, conductor_ids: Sequence[str]) -> SolverRunCaseResult:
     primary = artifact_path(root, case.primary_input_path)
     metadata_path = primary.with_name('calibration-input.pb.json')
     if metadata_path.relative_to(root).as_posix() not in {item.path for item in case.inputs}:
-        raise CalibrationError('Palace terminal mapping is absent from the saved inputs')
+        raise FieldSolverError('Palace terminal mapping is absent from the saved inputs')
     metadata = read_message(metadata_path, CalibrationInput())
+    if metadata.controls != controls:
+        # Scheduling options lie outside the controls and may differ between runs.
+        raise FieldSolverError('Palace input was prepared with other numerical controls than requested')
     _check_input_deck(primary, metadata)
     terminals = {terminal.index: terminal.conductor_id for terminal in metadata.terminals}
     if len(terminals) != len(metadata.terminals):
-        raise CalibrationError('Palace input repeats a terminal index')
+        raise FieldSolverError('Palace input repeats a terminal index')
     outputs = {item.artifact.path for item in checkpoint.outputs}
 
     def output(name: str) -> Path:
         relative = f'cases/{case.case_id}/postpro/{name}'
         if relative not in outputs:
-            raise CalibrationError(f"Missing declared Palace output '{relative}'")
+            raise FieldSolverError(f"Missing declared Palace output '{relative}'")
         return artifact_path(root, relative)
 
     numerical = output('palace.json')
     try:
         native_report = json.loads(numerical.read_text(encoding='utf-8'))
         if native_report['GitTag'] != version:
-            raise CalibrationError('Palace native report version differs from the recorded executable')
+            raise FieldSolverError('Palace native report version differs from the recorded executable')
         problem, linear = native_report['Problem'], native_report['LinearSolver']
         counts = [problem['MeshElements'], problem['DegreesOfFreedom'], linear['TotalSolves']]
         if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in counts):
-            raise CalibrationError('Palace native counts must be positive integers')
+            raise FieldSolverError('Palace native counts must be positive integers')
         if problem['MeshElements'] != metadata.mesh_statistics.mesh_tetrahedra or linear['TotalSolves'] != len(terminals):
-            raise CalibrationError('Palace native mesh or solve count differs from the declared experiment')
+            raise FieldSolverError('Palace native mesh or solve count differs from the declared experiment')
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
-        raise CalibrationError(f"Cannot read Palace numerical report '{numerical}': {exc}") from exc
+        raise FieldSolverError(f"Cannot read Palace numerical report '{numerical}': {exc}") from exc
     log = artifact_path(root, case.log_path)
     text = log.read_text(encoding='utf-8', errors='replace')
     converged = re.findall(r'^PCG solver converged in [0-9]+ iterations?\b', text, flags=re.MULTILINE)
     if 'did NOT converge' in text or len(converged) != len(terminals):
-        raise CalibrationError('Palace did not report converged linear solves for every terminal')
-    record = CalibrationCaseResult(status=CalibrationCaseResult.COLLECTED, primary_derivation=Derivation.FIELD_ENERGY)
+        raise FieldSolverError('Palace did not report converged linear solves for every terminal')
+    record = SolverRunCaseResult(status=SolverRunCaseResult.COLLECTED, primary_derivation=Derivation.FIELD_ENERGY)
     statistics = CalibrationStatistics()
     statistics.CopyFrom(metadata.mesh_statistics)
     statistics.degrees_of_freedom = problem['DegreesOfFreedom']
@@ -164,14 +167,13 @@ def _collect(case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint, pat
     else:
         record.diagnostics.append('Surface charge is unavailable: outward flux orientation requires single rectangular conductor prisms')
     for derivation, matrix_path, voltage_path in sources:
-        native, measured = read_matrix(matrix_path, terminals, list(pattern.measurement.conductor_order),
-                                       pattern.measurement.reference.profile, metadata.outer_boundary,
-                                       excitation_path=voltage_path,
-                                       flux_indices=({s.terminal_index: s.index for s in metadata.flux_surfaces}
-                                                     if voltage_path is not None else None),
-                                       declared_flux_indices=({s.index for s in (*metadata.flux_surfaces, *metadata.direct_flux_surfaces)}
-                                                              if voltage_path is not None else None))
-        evaluation = record.evaluations.add(derivation=derivation, native_matrix=native, measured_matrix=measured)
+        native = read_matrix(matrix_path, terminals, conductor_ids, metadata.outer_boundary,
+                             excitation_path=voltage_path,
+                             flux_indices=({s.terminal_index: s.index for s in metadata.flux_surfaces}
+                                           if voltage_path is not None else None),
+                             declared_flux_indices=({s.index for s in (*metadata.flux_surfaces, *metadata.direct_flux_surfaces)}
+                                                    if voltage_path is not None else None))
+        evaluation = record.evaluations.add(derivation=derivation, native_matrix=native)
         evaluation.source_artifacts.append(artifact_reference(matrix_path, root))
         if voltage_path is not None:
             evaluation.source_artifacts.append(artifact_reference(voltage_path, root))
@@ -181,7 +183,9 @@ def _collect(case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint, pat
     return record
 
 
-class PalaceCalibrationBackend:
+class PalaceBackend:
+    """Palace electrostatic field-solver backend, which also qualifies calibration measurements."""
+
     @classmethod
     def solver_name(cls) -> str:
         return 'palace'
@@ -192,10 +196,10 @@ class PalaceCalibrationBackend:
     def default_options(self) -> PalaceSolveOptions:
         return PalaceSolveOptions()
 
-    def options_message(self, options: SolveOptions) -> CalibrationSolveOptions:
+    def options_message(self, options: SolveOptions) -> SolverRunOptions:
         return options_message(options)
 
-    def options_from_message(self, options: CalibrationSolveOptions) -> PalaceSolveOptions:
+    def options_from_message(self, options: SolverRunOptions) -> PalaceSolveOptions:
         return options_from_message(options)
 
     def solver_identity(self, executable: str) -> SolverIdentity:
@@ -203,11 +207,11 @@ class PalaceCalibrationBackend:
         return solver_identity(executable)
 
     def prepare_case(self, scene: PEX25DScene, directory: Path, options: PalaceSolveOptions,
-                     solver: SolverIdentity, case: CalibrationRunCase) -> Tuple[List[Path], Path]:
+                     solver: SolverIdentity, case: SolverRunCase) -> Tuple[List[Path], Path]:
         from .execution import prepare_case
         return prepare_case(scene, directory, options, case)
 
-    def execution_arguments(self, case: CalibrationRunCase, solver: SolverIdentity, root: Path,
+    def execution_arguments(self, case: SolverRunCase, solver: SolverIdentity, root: Path,
                             options: PalaceSolveOptions) -> Tuple[str, ...]:
         primary = artifact_path(root, case.primary_input_path)
         # solver_identity resolves the native binary, avoiding launcher/MPI ambiguity.
@@ -222,19 +226,19 @@ class PalaceCalibrationBackend:
     def supported_refinement_axes(cls) -> Tuple[int, ...]:
         return cls.required_refinement_axes()
 
-    def validate_run(self, manifest: CalibrationRunManifest, *, qualification: bool):
-        if manifest.solver.name.rsplit(':', 1)[-1] != self.solver_name():
-            raise CalibrationError('Palace backend received a different solver identity')
-        options_from_message(manifest.options)
-        if qualification and not manifest.solver.version:
+    @classmethod
+    def validate_qualification(cls, solver: SolverIdentity, cases: Sequence[SolverRunCase]):
+        if not solver.version:
             raise CalibrationError('Palace qualification requires its recorded version')
 
-    def collect_result(self, case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint,
-                       pattern: CalibrationCase, root: Path, version: str, record: CalibrationCaseResult):
+    def collect_result(self, case: SolverRunCase, checkpoint: SolverRunCheckpoint, root: Path,
+                       solver: SolverIdentity, options: PalaceSolveOptions, conductor_ids: Sequence[str],
+                       record: SolverRunCaseResult):
+        controls = controls_message(options_message(options).solver_controls)
         try:
-            result = _collect(case, checkpoint, pattern, root, version)
-        except (CalibrationError, PalaceResultError, OSError) as exc:
-            record.status = CalibrationCaseResult.INVALID_RESULT
+            result = _collect(case, checkpoint, root, solver.version, controls, conductor_ids)
+        except (FieldSolverError, PalaceResultError, OSError) as exc:
+            record.status = SolverRunCaseResult.INVALID_RESULT
             record.diagnostics.append(str(exc))
             return
         record.status = result.status
@@ -243,19 +247,8 @@ class PalaceCalibrationBackend:
         record.diagnostics.extend(result.diagnostics)
         record.solver_statistics.CopyFrom(result.solver_statistics)
 
-    def verify_result(self, case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint,
-                      pattern: CalibrationCase, root: Path, record: CalibrationCaseResult, version: str):
-        try:
-            actual = _collect(case, checkpoint, pattern, root, version)
-        except (PalaceResultError, OSError) as exc:
-            raise CalibrationError(f"Cannot verify Palace case '{record.case_id}': {exc}") from exc
-        if (record.status != actual.status or record.primary_derivation != actual.primary_derivation
-                or record.evaluations != actual.evaluations or record.solver_statistics != actual.solver_statistics
-                or record.diagnostics != actual.diagnostics):
-            raise CalibrationError(f"Collected Palace result '{record.case_id}' differs from its native evidence")
-
     def refinement_controls(self, measurement: 'QualificationMeasurement', axis: int) -> RefinementControls:
-        fixed = CalibrationSolveOptions()
+        fixed = SolverRunOptions()
         fixed.CopyFrom(measurement.run.manifest.options)
         fixed.ClearField('jobs')
         fixed.ClearField('solver_timeout_seconds')
@@ -292,7 +285,7 @@ class PalaceCalibrationBackend:
         return RefinementControls(value, fixed, scene, True)
 
     @classmethod
-    def refinement_statistics(cls, record: CalibrationCaseResult) -> Any:
+    def refinement_statistics(cls, record: SolverRunCaseResult) -> Any:
         payload = Any()
         payload.Pack(_statistics(record.solver_statistics))
         return payload
@@ -341,5 +334,5 @@ class PalaceCalibrationBackend:
         return messages
 
 
-def create_calibration_backend() -> PalaceCalibrationBackend:
-    return PalaceCalibrationBackend()
+def create_backend() -> PalaceBackend:
+    return PalaceBackend()
