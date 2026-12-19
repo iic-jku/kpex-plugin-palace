@@ -30,7 +30,7 @@ from typing import Optional
 
 import pytest
 
-from kpex.plugin_api.v1.calibration import CalibrationError
+from kpex.plugin_api.v1.field_solver import FieldSolverError
 from klayout_pex_plugins.palace.exporter import PalaceExporterOptions, palace_config
 from klayout_pex_plugins.palace.options import (
     PalaceSolveOptions, controls_message, options_from_message, options_message,
@@ -60,7 +60,7 @@ def test_estimator_values_and_presence_roundtrip(value: Optional[float]):
 @pytest.mark.parametrize('value', [0, -math.nextafter(0, 1), -1, 1, math.nextafter(1, 2),
                                  float('nan'), float('inf'), -float('inf'), True, False, '0.01', 10**400])
 def test_invalid_estimator_tolerance_is_rejected_before_meshing(value):
-    with pytest.raises(CalibrationError, match='error_estimator_tolerance'):
+    with pytest.raises(FieldSolverError, match='error_estimator_tolerance'):
         PalaceSolveOptions(error_estimator_tolerance=value)
     with pytest.raises((ValueError, TypeError), match='error_estimator_tolerance'):
         PalaceExporterOptions(error_estimator_tolerance=value)
@@ -78,5 +78,5 @@ def test_explicit_zero_in_protobuf_is_not_solver_default():
     controls = controls_message(message.solver_controls)
     controls.error_estimator_tolerance = 0
     message.solver_controls.Pack(controls)
-    with pytest.raises(CalibrationError, match='error_estimator_tolerance'):
+    with pytest.raises(FieldSolverError, match='error_estimator_tolerance'):
         options_from_message(message)

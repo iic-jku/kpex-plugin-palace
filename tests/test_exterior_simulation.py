@@ -29,10 +29,10 @@ import shutil
 
 import pytest
 
-from kpex.plugin_api.v1.calibration_artifacts import artifact_reference, read_message
-from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
+from kpex.plugin_api.v1.artifacts import artifact_reference, read_message
+from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunCase
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
-from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+from klayout_pex_plugins.palace.field_solver import PalaceBackend
 from klayout_pex_plugins.palace.execution import prepare_case
 from klayout_pex_plugins.palace.options import PalaceSolveOptions, EnclosingSurfaceOptions
 from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationInput
@@ -45,7 +45,7 @@ from .native_simulation import solve_and_collect
 def test_grounded_exterior_sweep_preserves_stack_and_collects_charge(tmp_path: Path):
     scene = load_scene('enclosing_plates.pex25d')
     original = scene.SerializeToString(deterministic=True)
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     solver = backend.solver_identity('palace')
     receipts, self_capacitances = [], []
     # Two small serial solves exercise native execution and independent flux
@@ -54,7 +54,7 @@ def test_grounded_exterior_sweep_preserves_stack_and_collects_charge(tmp_path: P
         root = tmp_path / str(padding)
         directory = root / 'cases/example/inputs'
         directory.mkdir(parents=True)
-        case = CalibrationRunCase(case_id='example', log_path='cases/example/solver.log')
+        case = SolverRunCase(case_id='example', log_path='cases/example/solver.log')
         options = PalaceSolveOptions(mesh_size_edge_um=.1, mesh_size_max_um=.6, polynomial_order=3,
             linear_solver_tolerance=1e-10, outer_boundary=Boundary.GROUND, exterior_padding_um=padding,
             enclosing_surfaces=(EnclosingSurfaceOptions('A', .15, .2, .1),

@@ -31,8 +31,8 @@ from typing import Optional, Tuple
 from google.protobuf.any_pb2 import Any
 from google.protobuf.message import DecodeError
 
-from kpex.plugin_api.v1.calibration import CalibrationError, SolveOptions
-from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationSolveOptions
+from kpex.plugin_api.v1.field_solver import FieldSolverError, SolveOptions
+from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunOptions
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
 from .protobuf.calibration_pb2 import CalibrationControls, EnclosingSurface
 from .solver_controls import DEFAULT_ERROR_ESTIMATOR_TOLERANCE, validate_error_estimator_tolerance
@@ -47,7 +47,7 @@ class EnclosingSurfaceOptions:
 
     def __post_init__(self):
         if not isinstance(self.conductor_id, str) or not self.conductor_id:
-            raise CalibrationError('Enclosing surface needs a conductor_id')
+            raise FieldSolverError('Enclosing surface needs a conductor_id')
         for name in ('lateral_clearance_um', 'below_clearance_um', 'above_clearance_um'):
             value = getattr(self, name)
             try:
@@ -55,7 +55,7 @@ class EnclosingSurfaceOptions:
             except OverflowError:
                 valid = False
             if not valid:
-                raise CalibrationError(f'Enclosing surface {name} must be finite and positive')
+                raise FieldSolverError(f'Enclosing surface {name} must be finite and positive')
 
 
 @dataclass(frozen=True)
@@ -76,12 +76,12 @@ class PalaceSolveOptions(SolveOptions):
         try:
             validate_error_estimator_tolerance(self.error_estimator_tolerance)
         except ValueError as exc:
-            raise CalibrationError(str(exc)) from exc
+            raise FieldSolverError(str(exc)) from exc
         if not isinstance(self.enclosing_surfaces, tuple) or any(
                 not isinstance(item, EnclosingSurfaceOptions) for item in self.enclosing_surfaces):
-            raise CalibrationError('enclosing_surfaces must be a tuple of EnclosingSurfaceOptions')
+            raise FieldSolverError('enclosing_surfaces must be a tuple of EnclosingSurfaceOptions')
         if len({item.conductor_id for item in self.enclosing_surfaces}) != len(self.enclosing_surfaces):
-            raise CalibrationError('Enclosing surfaces repeat a conductor_id')
+            raise FieldSolverError('Enclosing surfaces repeat a conductor_id')
         for name in ('mesh_size_edge_um', 'mesh_size_max_um', 'mesh_scale', 'linear_solver_tolerance'):
             value = getattr(self, name)
             try:
@@ -89,7 +89,7 @@ class PalaceSolveOptions(SolveOptions):
             except OverflowError:
                 valid = False
             if not valid:
-                raise CalibrationError(f'{name} must be finite and positive')
+                raise FieldSolverError(f'{name} must be finite and positive')
         value = self.exterior_padding_um
         try:
             valid = not isinstance(value, bool) and isinstance(value, (int, float)) \
@@ -97,48 +97,48 @@ class PalaceSolveOptions(SolveOptions):
         except OverflowError:
             valid = False
         if not valid:
-            raise CalibrationError('exterior_padding_um must be finite and nonnegative')
+            raise FieldSolverError('exterior_padding_um must be finite and nonnegative')
         if self.linear_solver_tolerance >= 1:
-            raise CalibrationError('linear_solver_tolerance must be less than 1')
+            raise FieldSolverError('linear_solver_tolerance must be less than 1')
         if self.mesh_size_max_um < self.mesh_size_edge_um:
-            raise CalibrationError('mesh_size_max_um must be at least mesh_size_edge_um')
+            raise FieldSolverError('mesh_size_max_um must be at least mesh_size_edge_um')
         for size in (self.mesh_size_edge_um, self.mesh_size_max_um):
             if not math.isfinite(size * self.mesh_scale) or size * self.mesh_scale <= 0:
-                raise CalibrationError('Scaled mesh lengths must be finite and positive')
+                raise FieldSolverError('Scaled mesh lengths must be finite and positive')
         for name in ('polynomial_order', 'linear_solver_max_iterations'):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 2**31 - 1:
-                raise CalibrationError(f'{name} must be a positive signed 32-bit integer')
+                raise FieldSolverError(f'{name} must be a positive signed 32-bit integer')
         if isinstance(self.outer_boundary, bool) or not isinstance(self.outer_boundary, int) or self.outer_boundary not in (Boundary.GROUND, Boundary.ZERO_NORMAL_FLUX):
-            raise CalibrationError('outer_boundary must be GROUND or ZERO_NORMAL_FLUX')
+            raise FieldSolverError('outer_boundary must be GROUND or ZERO_NORMAL_FLUX')
 
 
 def controls_message(payload: Any) -> CalibrationControls:
     controls = CalibrationControls()
     try:
         if not payload.Unpack(controls):
-            raise CalibrationError('Palace requires kpex.palace.CalibrationControls')
+            raise FieldSolverError('Palace requires kpex.palace.CalibrationControls')
     except DecodeError as exc:
-        raise CalibrationError('Invalid Palace controls payload') from exc
+        raise FieldSolverError('Invalid Palace controls payload') from exc
     return controls
 
 
-def options_message(options: PalaceSolveOptions) -> CalibrationSolveOptions:
+def options_message(options: PalaceSolveOptions) -> SolverRunOptions:
     if not isinstance(options, PalaceSolveOptions):
-        raise CalibrationError('Palace requires PalaceSolveOptions')
+        raise FieldSolverError('Palace requires PalaceSolveOptions')
     controls = CalibrationControls(**{field.name: getattr(options, field.name)
                                      for field in CalibrationControls.DESCRIPTOR.fields
                                      if field.name != 'enclosing_surfaces' and getattr(options, field.name) is not None})
     controls.enclosing_surfaces.extend(EnclosingSurface(**{
         field.name: getattr(surface, field.name) for field in EnclosingSurface.DESCRIPTOR.fields})
         for surface in options.enclosing_surfaces)
-    result = CalibrationSolveOptions(jobs=options.jobs, threads_per_job=options.threads_per_job,
+    result = SolverRunOptions(jobs=options.jobs, threads_per_job=options.threads_per_job,
                                     solver_timeout_seconds=options.solver_timeout_seconds)
     result.solver_controls.Pack(controls)
     return result
 
 
-def options_from_message(message: CalibrationSolveOptions) -> PalaceSolveOptions:
+def options_from_message(message: SolverRunOptions) -> PalaceSolveOptions:
     controls = controls_message(message.solver_controls)
     return PalaceSolveOptions(jobs=message.jobs, threads_per_job=message.threads_per_job,
                               solver_timeout_seconds=message.solver_timeout_seconds,

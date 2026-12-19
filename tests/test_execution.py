@@ -30,14 +30,14 @@ import subprocess
 
 import pytest
 
-from kpex.plugin_api.v1.calibration import CalibrationError
-from kpex.plugin_api.v1.calibration_artifacts import sha256_file
+from kpex.plugin_api.v1.field_solver import FieldSolverError
+from kpex.plugin_api.v1.artifacts import sha256_file
 from klayout_pex_plugins.palace import execution
 
 
 def test_missing_executable_is_reported_before_preparation(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(execution.shutil, 'which', lambda path: None)
-    with pytest.raises(CalibrationError, match='not found'):
+    with pytest.raises(FieldSolverError, match='not found'):
         execution.solver_identity('missing-palace')
 
 
@@ -74,7 +74,7 @@ def test_unverifiable_binary_is_rejected(tmp_path: Path, monkeypatch: pytest.Mon
         return '>> first --version\n>> second --version\n'
     monkeypatch.setattr(execution.shutil, 'which', lambda value: str(path))
     monkeypatch.setattr(execution, '_version', version)
-    with pytest.raises(CalibrationError, match='ambiguous|Cannot identify'):
+    with pytest.raises(FieldSolverError, match='ambiguous|Cannot identify'):
         execution.solver_identity(str(path))
 
 
@@ -82,7 +82,7 @@ def test_version_probe_timeout_has_domain_error(monkeypatch: pytest.MonkeyPatch)
     def timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired(args[0], kwargs['timeout'])
     monkeypatch.setattr(execution.subprocess, 'run', timeout)
-    with pytest.raises(CalibrationError, match='Cannot identify') as error:
+    with pytest.raises(FieldSolverError, match='Cannot identify') as error:
         execution._version(Path('palace'), launcher=False)
     assert isinstance(error.value.__cause__, subprocess.TimeoutExpired)
 

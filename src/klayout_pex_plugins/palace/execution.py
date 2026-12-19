@@ -33,11 +33,11 @@ import shutil
 import subprocess
 from typing import List, Tuple
 
-from kpex.plugin_api.v1.calibration import CalibrationError
-from kpex.plugin_api.v1.calibration_artifacts import sha256_file, write_message
+from kpex.plugin_api.v1.field_solver import FieldSolverError
+from kpex.plugin_api.v1.artifacts import sha256_file, write_message
 from kpex.plugin_api.v1 import ExportError, require_scene_capabilities
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
-from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
+from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunCase
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity, SolverArtifactRole as Role
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
 from .options import PalaceSolveOptions, controls_message, options_message
@@ -49,16 +49,16 @@ def _version(path: Path, *, launcher: bool) -> str:
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise CalibrationError(f"Cannot identify Palace executable '{path}': {exc}") from exc
+        raise FieldSolverError(f"Cannot identify Palace executable '{path}': {exc}") from exc
     if result.returncode:
-        raise CalibrationError(f"Palace version detection failed for '{path}': {result.stderr}")
+        raise FieldSolverError(f"Palace version detection failed for '{path}': {result.stderr}")
     return result.stdout + result.stderr
 
 
 def solver_identity(executable: str) -> SolverIdentity:
     located = shutil.which(executable)
     if located is None:
-        raise CalibrationError(f"Palace executable '{executable}' was not found")
+        raise FieldSolverError(f"Palace executable '{executable}' was not found")
     path = Path(located).resolve()
     with path.open('rb') as stream:
         launcher = stream.read(2) == b'#!'
@@ -69,30 +69,30 @@ def solver_identity(executable: str) -> SolverIdentity:
         text = _version(path, launcher=True)
         commands = [shlex.split(line[3:]) for line in text.splitlines() if line.startswith('>> ')]
         if len(commands) != 1 or len(commands[0]) != 2 or commands[0][1] != '--version':
-            raise CalibrationError('Cannot identify the binary behind the Palace launcher; supply the Palace binary path')
+            raise FieldSolverError('Cannot identify the binary behind the Palace launcher; supply the Palace binary path')
         located = shutil.which(commands[0][0])
         if located is None:
-            raise CalibrationError('Palace launcher reported an unavailable binary')
+            raise FieldSolverError('Palace launcher reported an unavailable binary')
         path = Path(located).resolve()
         with path.open('rb') as stream:
             if stream.read(2) == b'#!':
-                raise CalibrationError('Palace launcher must resolve to a native binary')
+                raise FieldSolverError('Palace launcher must resolve to a native binary')
     before = sha256_file(path)
     text = _version(path, launcher=False)
     versions = re.findall(r'^Palace version:\s*(\S+)\s*$', text, flags=re.MULTILINE)
     if len(versions) != 1 or sha256_file(path) != before:
-        raise CalibrationError('Palace version is ambiguous or its executable changed during detection')
+        raise FieldSolverError('Palace version is ambiguous or its executable changed during detection')
     return SolverIdentity(name='palace', version=versions[0], executable_path=str(path), executable_sha256=before,
                           operating_system=platform.system(), architecture=platform.machine(),
                           operating_system_release=platform.release())
 
 
 def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOptions,
-                 case: CalibrationRunCase) -> Tuple[List[Path], Path]:
+                 case: SolverRunCase) -> Tuple[List[Path], Path]:
     # Calibration reconstructs the enclosure from uniform padding and solver
     # controls. Only standalone export preserves a scene's explicit boundary.
     if hasattr(scene, 'electrical_reference') and scene.HasField('electrical_reference'):
-        raise CalibrationError('Palace calibration does not support ELECTRICAL_REFERENCE. Use standalone export.')
+        raise FieldSolverError('Palace calibration does not support ELECTRICAL_REFERENCE. Use standalone export.')
 
     from klayout_pex_plugins.gmsh import write_mesh
     from .exporter import PalaceExporterOptions, PalaceSceneExporter, palace_config
@@ -111,7 +111,7 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
         partitions = partition_requests(bounds, options.enclosing_surfaces)
         mesh = write_mesh(scene, settings, str(directory), box_partitions=partitions)
     except ExportError as exc:
-        raise CalibrationError(f'Cannot mesh Palace integration surfaces: {exc}') from exc
+        raise FieldSolverError(f'Cannot mesh Palace integration surfaces: {exc}') from exc
     config = palace_config(mesh, settings)
     config['Problem']['Output'] = '../postpro'
     metadata = CalibrationInput(outer_boundary=options.outer_boundary,
@@ -121,6 +121,7 @@ def prepare_case(scene: PEX25DScene, directory: Path, options: PalaceSolveOption
     metadata.mesh_statistics.mesh_tetrahedra = mesh.tetrahedron_count
     for group in mesh.terminals:
         metadata.terminals.add(index=group.tag, conductor_id=group.name)
+    case.conductor_ids.extend(group.name for group in mesh.terminals)
     record_surfaces(metadata, mesh, bounds, options.enclosing_surfaces, partitions)
     fluxes = flux_configuration(metadata)
     if fluxes:

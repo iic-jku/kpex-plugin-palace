@@ -204,21 +204,21 @@ DOMAIN_BOX LL {window}
 
 @pytest.mark.parametrize('expanded', [False, True], ids=['default-controls', 'explicit-ground'])
 def test_calibration_rejects_finite_reference_before_meshing(tmp_path: Path, expanded: bool):
-    from kpex.plugin_api.v1.calibration import CalibrationError
-    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCase
+    from kpex.plugin_api.v1.field_solver import FieldSolverError
+    from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunCase
     from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
     from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
-    from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+    from klayout_pex_plugins.palace.field_solver import PalaceBackend
     from klayout_pex_plugins.palace.options import PalaceSolveOptions
 
     # Default controls would replace coincident grounded walls with zero flux.
     # Explicit grounding still cannot reproduce an enlarged enclosure from padding.
     board = finite_board(expanded=expanded)
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     options = PalaceSolveOptions(outer_boundary=Boundary.GROUND) if expanded else backend.default_options()
-    case = CalibrationRunCase(case_id='board', log_path='cases/board/solver.log')
+    case = SolverRunCase(case_id='board', log_path='cases/board/solver.log')
     directory = tmp_path/'cases/board/inputs'
-    with pytest.raises(CalibrationError, match='ELECTRICAL_REFERENCE'):
+    with pytest.raises(FieldSolverError, match='ELECTRICAL_REFERENCE'):
         backend.prepare_case(board, directory, options, SolverIdentity(), case)
     assert not directory.exists()
     assert not case.outputs

@@ -34,7 +34,7 @@ import csv
 import math
 from pathlib import Path
 import re
-from typing import Dict, List, Mapping, Optional, Tuple, AbstractSet
+from typing import AbstractSet, Collection, Dict, List, Mapping, Optional, Tuple
 
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
     ElectrostaticBoundaryConditions as Boundary, MaxwellCapacitanceMatrix as Matrix,
@@ -78,11 +78,13 @@ def _csv(path: Path, column_pattern: str) -> Tuple[List[int], Dict[int, List[flo
         raise PalaceResultError(f"Cannot read Palace results '{path}': {exc}") from exc
 
 
-def read_matrix(path: Path, terminals: Mapping[int, str], signals: List[str], ground: str,
+def read_matrix(path: Path, terminals: Mapping[int, str], conductor_ids: Collection[str],
                 outer_boundary: int, *, excitation_path: Optional[Path] = None,
                 flux_indices: Optional[Mapping[int, int]] = None,
-                declared_flux_indices: Optional[AbstractSet[int]] = None) -> Tuple[Matrix, Matrix]:
-    """Return native and grounded matrices with charge rows in declared terminal order.
+                declared_flux_indices: Optional[AbstractSet[int]] = None) -> Matrix:
+    """Return the native matrix of all conductors with charge rows in declared terminal order.
+
+    The terminals must identify exactly conductor_ids, all conductors of the case.
 
     Without excitation_path, read terminal-C.csv in farads (field energy).
     With it, read surface-F.csv in coulombs and divide each excitation by its
@@ -96,9 +98,8 @@ def read_matrix(path: Path, terminals: Mapping[int, str], signals: List[str], gr
             or any(not isinstance(name, str) or not name for name in terminals.values())
             or len(set(terminals.values())) != len(terminals)):
         raise PalaceResultError('Terminal tags and conductor identities must be unique and nonempty')
-    if (not signals or any(not name for name in signals) or len(set(signals)) != len(signals)
-            or not ground or ground in signals or set(terminals.values()) != {*signals, ground}):
-        raise PalaceResultError('Terminal mapping must identify exactly the measured conductors and finite ground')
+    if len(set(conductor_ids)) != len(conductor_ids) or set(terminals.values()) != set(conductor_ids):
+        raise PalaceResultError('Terminal mapping must identify exactly the conductors of the case')
     if outer_boundary not in (Boundary.GROUND, Boundary.ZERO_NORMAL_FLUX):
         raise PalaceResultError('Palace requires an explicit finite-domain boundary condition')
     pattern = r'C\[i\]\[(\d+)\] \(F\)' if excitation_path is None else r'Φ_elec\[(\d+)\] \(C\)'
@@ -124,7 +125,7 @@ def read_matrix(path: Path, terminals: Mapping[int, str], signals: List[str], gr
         if any(value == 0 for value in voltages.values()):
             raise PalaceResultError('Palace excitation voltages must be nonzero')
     # Native rows enumerate excitations, whereas portable charge rows enumerate
-    # measured conductors. Explicit tags handle arbitrary row/column permutations.
+    # charged conductors. Explicit tags handle arbitrary row/column permutations.
     order = list(terminals)
     native = Matrix(unit=Matrix.FARAD, conductor_ids=[terminals[tag] for tag in order],
                     native_labels=[str(tag) for tag in order], conductor_selection=Matrix.ALL_CONDUCTORS,
@@ -138,11 +139,4 @@ def read_matrix(path: Path, terminals: Mapping[int, str], signals: List[str], gr
         if not all(math.isfinite(value) for value in values):
             raise PalaceResultError('Charge divided by excitation voltage is not finite')
         native.rows.add(values=values)
-    measured = Matrix(unit=Matrix.FARAD, conductor_ids=signals,
-                      conductor_selection=Matrix.GROUNDED_PRINCIPAL_SUBMATRIX,
-                      grounded_conductor_ids=[ground], index_convention=Matrix.CHARGE_ROWS)
-    measured.boundary_conditions.CopyFrom(native.boundary_conditions)
-    positions = [list(native.conductor_ids).index(name) for name in signals]
-    for i in positions:
-        measured.rows.add(values=[native.rows[i].values[j] for j in positions])
-    return native, measured
+    return native

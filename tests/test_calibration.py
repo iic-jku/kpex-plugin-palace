@@ -34,15 +34,17 @@ from typing import Tuple
 import pytest
 from google.protobuf.json_format import MessageToJson
 
-from kpex.plugin_api.v1.calibration_artifacts import ArtifactError, artifact_reference, read_message, write_message
+from kpex.plugin_api.v1.artifacts import ArtifactError, artifact_reference, read_message, write_message
 from kpex.calibration.validation import CalibrationError
+from kpex.plugin_api.v1.field_solver import FieldSolverError
 from kpex.calibration.backend import calibration_backend
 from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase
-from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCaseResult, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationRunManifest
+from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
+from kpex_protobuf.kpex.result.solver_run_pb2 import SolverRunCase, SolverRunCaseResult, SolverRunCheckpoint
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation as Derivation, ElectrostaticBoundaryConditions as Boundary
-from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole as Role
+from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole as Role, SolverIdentity
 from klayout_pex_plugins.palace.options import EnclosingSurfaceOptions, PalaceSolveOptions, options_message, options_from_message
-from klayout_pex_plugins.palace.calibration import PalaceCalibrationBackend
+from klayout_pex_plugins.palace.field_solver import PalaceBackend
 from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationInput
 from .native_reports import reports
 from klayout_pex_plugins.palace.options import controls_message
@@ -87,10 +89,10 @@ def evidence(tmp_path: Path):
     paths.append(native)
     log = directory.parent / 'solver.log'
     log.write_text('PCG solver converged in 2 iterations\n' * 3, encoding='utf-8')
-    case = CalibrationRunCase(case_id='example', primary_input_path=primary.relative_to(root).as_posix(),
+    case = SolverRunCase(case_id='example', primary_input_path=primary.relative_to(root).as_posix(),
                               log_path=log.relative_to(root).as_posix())
     case.inputs.extend(artifact_reference(path, root) for path in (primary, saved))
-    checkpoint = CalibrationRunCheckpoint(case_id='example', log=artifact_reference(log, root))
+    checkpoint = SolverRunCheckpoint(case_id='example', log=artifact_reference(log, root))
     for path in paths:
         ref = artifact_reference(path, root)
         case.outputs.add(path=ref.path, role=Role.NUMERICAL_REPORT, required=True)
@@ -101,24 +103,36 @@ def evidence(tmp_path: Path):
     return root, case, checkpoint, pattern
 
 
-def collect(evidence) -> CalibrationCaseResult:
+CONDUCTORS = ('A', 'B', 'subs')
+
+
+def collect(evidence, conductor_ids: Tuple[str, ...] = CONDUCTORS) -> SolverRunCaseResult:
     root, case, checkpoint, pattern = evidence
-    record = CalibrationCaseResult(case_id='example')
-    PalaceCalibrationBackend().collect_result(case, checkpoint, pattern, root, 'v-test', record)
+    record = SolverRunCaseResult(case_id='example')
+    PalaceBackend().collect_result(case, checkpoint, root, SolverIdentity(name='palace', version='v-test'),
+                                   PalaceSolveOptions(), conductor_ids, record)
     return record
 
 
-def test_collect_energy_and_directed_charge_then_verify(evidence):
-    root, case, checkpoint, pattern = evidence
+def test_collect_native_energy_and_directed_charge(evidence):
     result = collect(evidence)
-    assert result.status == CalibrationCaseResult.COLLECTED, result.diagnostics
+    assert result.status == SolverRunCaseResult.COLLECTED, result.diagnostics
     assert result.primary_derivation == Derivation.FIELD_ENERGY
     assert [item.derivation for item in result.evaluations] == [Derivation.FIELD_ENERGY, Derivation.SURFACE_CHARGE]
     assert result.evaluations[1].native_matrix.rows[0].values[2] == pytest.approx(-1.2e-15, rel=1e-14, abs=0)
-    PalaceCalibrationBackend().verify_result(case, checkpoint, pattern, root, result, 'v-test')
-    result.evaluations[0].measured_matrix.rows[0].values[0] *= 2
-    with pytest.raises(CalibrationError, match='differs from its native evidence'):
-        PalaceCalibrationBackend().verify_result(case, checkpoint, pattern, root, result, 'v-test')
+    # The consumer selects grounded conductors from the matrices of all conductors.
+    assert all(list(item.native_matrix.conductor_ids) == list(CONDUCTORS) for item in result.evaluations)
+    assert not any(item.HasField('measured_matrix') for item in result.evaluations)
+    assert collect(evidence) == result
+
+
+# A missing, unknown or repeated identity would mislabel or drop a matrix axis.
+@pytest.mark.parametrize('conductor_ids', [('A', 'B'), (*CONDUCTORS, 'C'), ('A', 'B', 'B', 'subs')])
+def test_collection_requires_exactly_the_requested_conductors(evidence, conductor_ids: Tuple[str, ...]):
+    result = collect(evidence, conductor_ids)
+    assert result.status == SolverRunCaseResult.INVALID_RESULT
+    assert 'exactly the conductors of the case' in result.diagnostics[0]
+    assert not result.evaluations
 
 
 @pytest.mark.parametrize('defect', ['nonconverged', 'missing-solve', 'missing-voltage', 'version', 'mesh', 'count-type', 'mapping'])
@@ -142,7 +156,7 @@ def test_incomplete_or_inconsistent_evidence_is_invalid(evidence, defect: str):
         else: data['LinearSolver']['TotalSolves'] = True
         path.write_text(json.dumps(data), encoding='utf-8')
     result = collect(evidence)
-    assert result.status == CalibrationCaseResult.INVALID_RESULT
+    assert result.status == SolverRunCaseResult.INVALID_RESULT
     assert result.diagnostics
     assert not result.evaluations
 
@@ -155,7 +169,7 @@ def test_incomplete_or_inconsistent_evidence_is_invalid(evidence, defect: str):
     ('linear_solver_max_iterations', 0), ('mesh_size_max_um', 0.5), ('outer_boundary', Boundary.OPEN_DOMAIN), ('outer_boundary', float(Boundary.GROUND)),
 ])
 def test_invalid_options_rejected_before_meshing(name: str, value):
-    with pytest.raises(CalibrationError):
+    with pytest.raises(FieldSolverError):
         replace(PalaceSolveOptions(), **{name: value})
 
 
@@ -172,7 +186,7 @@ def test_cold_saved_options_load_without_mesher(tmp_path: Path):
     code = """
 import sys
 from pathlib import Path
-from kpex.plugin_api.v1.calibration_artifacts import read_message
+from kpex.plugin_api.v1.artifacts import read_message
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
 value = read_message(Path(sys.argv[1]), CalibrationRunManifest())
 assert value.options.solver_controls.TypeName() == 'kpex.palace.CalibrationControls'
@@ -211,7 +225,7 @@ def test_native_input_must_match_typed_preparation(evidence, defect: str):
         data['Boundaries']['Postprocessing']['SurfaceFlux'][0]['Center'][0] = float('nan')
     path.write_text(json.dumps(data), encoding='utf-8')
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert not record.evaluations
 
 
@@ -226,7 +240,7 @@ def test_refinement_uses_physical_size_and_rejects_changed_receipt(evidence):
     measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene(), solver_inputs=(
         ('cases/example/inputs/mesh.msh', 'mesh-hash'),
         ('cases/example/inputs/calibration-input.pb.json', 'receipt-hash')))
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     controls = backend.refinement_controls(measurement, Axis.INITIAL_MESH_SIZE)
     assert controls.parameter_value == 1.0
     assert not controls_message(controls.fixed.solver_controls).mesh_scale
@@ -257,7 +271,7 @@ def test_refinement_statistics_require_actual_mesh_growth():
     levels = [CalibrationRefinementLevel(parameter_value=size) for size in (2, 1, 0.5)]
     for level, count in zip(levels, (10, 20, 40)):
         level.solver_statistics.Pack(CalibrationStatistics(mesh_tetrahedra=count))
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     assert not backend.refinement_diagnostics(Axis.INITIAL_MESH_SIZE, levels)
     levels[-1].solver_statistics.Pack(CalibrationStatistics(mesh_tetrahedra=20))
     assert 'strictly increase' in ' '.join(backend.refinement_diagnostics(Axis.INITIAL_MESH_SIZE, levels))
@@ -280,7 +294,7 @@ def test_unsupported_flux_geometry_keeps_energy_evidence_only(evidence):
     del config['Boundaries']['Postprocessing']
     primary.write_text(json.dumps(config), encoding='utf-8')
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.COLLECTED
+    assert record.status == SolverRunCaseResult.COLLECTED
     assert [item.derivation for item in record.evaluations] == [Derivation.FIELD_ENERGY]
     assert 'Surface charge is unavailable' in record.diagnostics[0]
 
@@ -316,11 +330,10 @@ def enclosed_evidence(evidence):
 
 def test_collect_selected_surface_preserves_direct_diagnostics(enclosed_evidence):
     result = collect(enclosed_evidence)
-    assert result.status == CalibrationCaseResult.COLLECTED, result.diagnostics
+    assert result.status == SolverRunCaseResult.COLLECTED, result.diagnostics
     assert result.evaluations[1].native_matrix.rows[0].values[2] == pytest.approx(-1.2e-15, rel=1e-14, abs=0)
     assert 'direct conductor-surface diagnostics' in result.diagnostics[0]
-    root, case, checkpoint, pattern = enclosed_evidence
-    PalaceCalibrationBackend().verify_result(case, checkpoint, pattern, root, result, 'v-test')
+    assert collect(enclosed_evidence) == result
 
 
 @pytest.mark.parametrize('defect', ['clearance', 'center', 'attribute', 'shared-attribute',
@@ -345,7 +358,7 @@ def test_enclosing_receipt_cannot_relabel_native_evidence(enclosed_evidence, def
         metadata.terminals[0].ClearField('lower_bound')
     write_message(path, metadata, replace=True)
     result = collect(enclosed_evidence)
-    assert result.status == CalibrationCaseResult.INVALID_RESULT
+    assert result.status == SolverRunCaseResult.INVALID_RESULT
     assert not result.evaluations
 
 
@@ -360,7 +373,7 @@ def test_enclosing_clearances_remain_fixed_in_mesh_refinement(enclosed_evidence)
     run = SimpleNamespace(manifest=CalibrationRunManifest(options=options, cases=[case]), root=root,
                           collection=SimpleNamespace(run_manifest=SimpleNamespace(path='manifest.json')))
     measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene())
-    fixed = PalaceCalibrationBackend().refinement_controls(measurement, Axis.INITIAL_MESH_SIZE).fixed
+    fixed = PalaceBackend().refinement_controls(measurement, Axis.INITIAL_MESH_SIZE).fixed
     assert controls_message(fixed.solver_controls).enclosing_surfaces == receipt.controls.enclosing_surfaces
 
 
@@ -381,7 +394,7 @@ def test_collector_checks_estimator_control_presence_and_value(evidence, value):
     write_message(receipt_path, metadata, replace=True)
     primary.write_text(json.dumps(config), encoding='utf-8')
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.COLLECTED, record.diagnostics
+    assert record.status == SolverRunCaseResult.COLLECTED, record.diagnostics
     # An unrecorded setting must not become trusted numerical evidence.
     if value is None:
         linear['EstimatorTol'] = 1e-2
@@ -389,7 +402,7 @@ def test_collector_checks_estimator_control_presence_and_value(evidence, value):
         del linear['EstimatorTol']
     primary.write_text(json.dumps(config), encoding='utf-8')
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert 'error-estimator tolerance' in ' '.join(record.diagnostics)
 
 
@@ -401,7 +414,7 @@ def test_collector_rejects_changed_estimator_tolerance(evidence, value):
     config['Solver']['Linear']['EstimatorTol'] = value
     primary.write_text(json.dumps(config), encoding='utf-8')
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert 'error-estimator tolerance' in ' '.join(record.diagnostics)
 
 
@@ -414,7 +427,7 @@ def test_collector_rejects_adaptive_or_invalid_refinement(evidence, refinement):
     config['Model']['Refinement'] = refinement
     primary.write_text(json.dumps(config), encoding='utf-8')
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert 'fixed mesh' in ' '.join(record.diagnostics)
 
 
@@ -427,7 +440,7 @@ def test_estimator_control_remains_fixed_during_each_refinement_axis(evidence):
     run = SimpleNamespace(manifest=manifest, root=root, collection=SimpleNamespace(
         run_manifest=SimpleNamespace(path='manifest.json')), preparation=SimpleNamespace(domain_margin_grid=20))
     measurement = SimpleNamespace(run=run, pattern=pattern, scene=PEX25DScene())
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     for axis in (Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE, Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING):
         fixed = controls_message(backend.refinement_controls(measurement, axis).fixed.solver_controls)
         assert fixed.error_estimator_tolerance == 1e-2
@@ -435,7 +448,7 @@ def test_estimator_control_remains_fixed_during_each_refinement_axis(evidence):
 
 @pytest.mark.parametrize('defect', ['missing', 'padding', 'extent', 'grid', 'permittivity'])
 def test_collector_rejects_inconsistent_numerical_domain(
-        evidence: Tuple[Path, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationCase], defect: str):
+        evidence: Tuple[Path, SolverRunCase, SolverRunCheckpoint, CalibrationCase], defect: str):
     root, case, _, _ = evidence
     path = (root / case.primary_input_path).with_name('calibration-input.pb.json')
     receipt = read_message(path, CalibrationInput())
@@ -451,12 +464,12 @@ def test_collector_rejects_inconsistent_numerical_domain(
         receipt.domain.background_relative_permittivity = 0
     write_message(path, receipt, replace=True)
     record = collect(evidence)
-    assert record.status == CalibrationCaseResult.INVALID_RESULT
+    assert record.status == SolverRunCaseResult.INVALID_RESULT
     assert 'numerical domain' in ' '.join(record.diagnostics)
 
 
 def test_exterior_refinement_changes_only_background_padding(
-        evidence: Tuple[Path, CalibrationRunCase, CalibrationRunCheckpoint, CalibrationCase]):
+        evidence: Tuple[Path, SolverRunCase, SolverRunCheckpoint, CalibrationCase]):
     from types import SimpleNamespace
     from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
     from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
@@ -470,7 +483,7 @@ def test_exterior_refinement_changes_only_background_padding(
     scene.domain.box.upper_right.x = 1000
     scene.domain.applied_margin.x = 500
     original = scene.SerializeToString(deterministic=True)
-    backend = PalaceCalibrationBackend()
+    backend = PalaceBackend()
     fixed = []
     for padding, applied in ((0, 0), (.0001, .001), (1, 1)):
         options = PalaceSolveOptions(exterior_padding_um=padding)
@@ -497,13 +510,13 @@ def test_exterior_refinement_uses_distinct_applied_padding(values: Tuple[float, 
         CalibrationRefinementAxis as Axis, CalibrationRefinementLevel,
     )
     levels = [CalibrationRefinementLevel(parameter_value=value) for value in values]
-    diagnostics = PalaceCalibrationBackend.refinement_diagnostics(Axis.EXTERIOR_PADDING, levels)
+    diagnostics = PalaceBackend.refinement_diagnostics(Axis.EXTERIOR_PADDING, levels)
     assert (not diagnostics) == valid
 
 
 def test_required_refinements_separate_exterior_from_physical_truncation():
     from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
-    assert set(PalaceCalibrationBackend.required_refinement_axes()) == {
+    assert set(PalaceBackend.required_refinement_axes()) == {
         Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_SIZE,
         Axis.DOMAIN_MARGIN, Axis.EXTERIOR_PADDING}
-    assert Axis.DOMAIN_MARGIN in PalaceCalibrationBackend.supported_refinement_axes()
+    assert Axis.DOMAIN_MARGIN in PalaceBackend.supported_refinement_axes()

@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from kpex.plugin_api.v1.calibration import CalibrationError
+from kpex.plugin_api.v1.field_solver import FieldSolverError
 from klayout_pex_plugins.palace.options import EnclosingSurfaceOptions, PalaceSolveOptions
 from klayout_pex_plugins.palace.surfaces import partition_requests, expanded_bounds
 from klayout_pex_plugins.palace.results import read_matrix, PalaceResultError
@@ -53,16 +53,16 @@ def test_surface_must_not_touch_or_enclose_another_conductor(above: float, valid
     if valid:
         assert partition_requests(bounds, (request,))
     else:
-        with pytest.raises(CalibrationError, match='contains or touches'):
+        with pytest.raises(FieldSolverError, match='contains or touches'):
             partition_requests(bounds, (request,))
 
 
 def test_unknown_or_unsupported_geometry_has_no_silent_fallback():
-    with pytest.raises(CalibrationError, match='rectangular'):
+    with pytest.raises(FieldSolverError, match='rectangular'):
         partition_requests({}, (EnclosingSurfaceOptions('A', .1, .1, .1),))
-    with pytest.raises(CalibrationError, match='Unknown.*valid values: B'):
+    with pytest.raises(FieldSolverError, match='Unknown.*valid values: B'):
         partition_requests({'B': ((0, 0, 1), (1, 1, 2))}, (EnclosingSurfaceOptions('A', .1, .1, .1),))
-    with pytest.raises(CalibrationError, match='strictly expanded'):
+    with pytest.raises(FieldSolverError, match='strictly expanded'):
         expanded_bounds(((1e20, 1e20, 1e20), (2e20, 2e20, 2e20)), EnclosingSurfaceOptions('A', 1e-20, 1e-20, 1e-20))
 
 
@@ -75,8 +75,8 @@ def test_extra_direct_flux_does_not_replace_selected_charge(tmp_path: Path):
                     '9,-6e-15,-60e-15,-3e-15,9e-15,-30e-15\n'
                     '2,-8e-15,-80e-15,10e-15,-2e-15,100e-15\n', encoding='utf-8')
     voltage.write_text('i, V_inc[i] (V)\n2,2\n9,3\n5,4\n', encoding='utf-8')
-    args = (flux, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B'], 'subs', Boundary.ZERO_NORMAL_FLUX)
-    native, _ = read_matrix(*args, excitation_path=voltage,
+    args = (flux, {2: 'A', 5: 'B', 9: 'subs'}, ['A', 'B', 'subs'], Boundary.ZERO_NORMAL_FLUX)
+    native = read_matrix(*args, excitation_path=voltage,
                            flux_indices={2: 20, 5: 30, 9: 9}, declared_flux_indices={2, 5, 9, 20, 30})
     assert native.rows[0].values[:] == pytest.approx([5e-15, -1e-15, -1e-15], rel=1e-14, abs=0)
     assert native.rows[1].values[:] == pytest.approx([-4e-15, 3e-15, -2e-15], rel=1e-14, abs=0)
@@ -89,6 +89,6 @@ def test_extra_direct_flux_does_not_replace_selected_charge(tmp_path: Path):
 
 def test_enclosing_boxes_must_not_overlap_each_other():
     bounds = {'A': ((0, 0, 1), (6, 8, 1.4)), 'B': ((0, 0, 2), (6, 8, 2.4))}
-    with pytest.raises(CalibrationError, match='overlap or touch'):
+    with pytest.raises(FieldSolverError, match='overlap or touch'):
         partition_requests(bounds, (EnclosingSurfaceOptions('A', .1, .1, .35),
                                     EnclosingSurfaceOptions('B', .1, .3, .1)))
