@@ -39,7 +39,7 @@ from kpex import pex25d
 
 def export(scene, tmp_path: Path, **options):
     written = pex25d.export(scene, 'palace', str(tmp_path), options=options)
-    config, groups = (json.loads(Path(path).read_text()) for path in (written[0], written[2]))
+    config, groups = (json.loads(Path(path).read_text(encoding='utf-8')) for path in (written[0], written[2]))
     return written, config, groups
 
 
@@ -79,7 +79,7 @@ def test_prefix_names_every_file(two_nets, tmp_path: Path):
     written = pex25d.export(two_nets, 'palace', str(tmp_path), prefix='tiny_')
     assert [Path(path).name for path in written] == ['tiny_config.json', 'tiny_mesh.msh',
                                                      'tiny_mesh.json']
-    assert json.loads(Path(written[0]).read_text())['Model']['Mesh'] == 'tiny_mesh.msh'
+    assert json.loads(Path(written[0]).read_text(encoding='utf-8'))['Model']['Mesh'] == 'tiny_mesh.msh'
 
 
 @pytest.mark.parametrize('options, message', [
@@ -98,7 +98,7 @@ def test_palace_solves_the_deck(two_nets, tmp_path: Path):
     export(two_nets, tmp_path)
     subprocess.run(['palace', '-serial', 'config.json'], cwd=tmp_path, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    with open(tmp_path / 'postpro' / 'terminal-Cm.csv') as file:
+    with open(tmp_path / 'postpro' / 'terminal-Cm.csv', encoding='utf-8') as file:
         rows = [[float(value) for value in row[1:]] for row in list(csv.reader(file))[1:]]
     assert len(rows) == 4 and all(len(row) == 4 for row in rows)
     for i in range(4):

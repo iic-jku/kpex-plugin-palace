@@ -53,6 +53,7 @@ grpcio-tools = ">=1.81,<1.82"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["error::EncodingWarning"]
 markers = ["slow: real field-solver simulation"]
 
 [build-system]
