@@ -4,8 +4,8 @@
 
 ## Usage
 
-This version (`0.5.0`) requires `kpex >= 0.15.0` and
-`kpex-plugin-gmsh >= 0.4.0, < 0.5`.
+This version (`0.5.1`) requires `kpex >= 0.16.3` and
+`kpex-plugin-gmsh >= 0.4.1, < 0.5`.
 
 ```bash
 pip install kpex-plugin-palace
@@ -206,8 +206,8 @@ environment with `kpex>=0.12.0` to avoid registering the same exporters twice.
 
 ## Requirements
 
-- `kpex>=0.15.0,<1` (plugin API `v1` is provisional)
-- `kpex-plugin-gmsh>=0.4.0,<0.5`
+- `kpex>=0.16.3,<1` (plugin API `v1` is provisional)
+- `kpex-plugin-gmsh>=0.4.1,<0.5`
 
 PCB export requires `kpex` and `kpex-plugin-gmsh` with `FINITE_REFERENCE`,
 `DIELECTRIC_SLABS` and `DIELECTRIC_SLAB_FOOTPRINTS`.

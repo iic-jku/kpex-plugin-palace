@@ -1,6 +1,6 @@
 [project]
 name = "kpex-plugin-palace"
-version = "0.5.0"
+version = "0.5.1"
 description = "Palace electrostatic input from KPEX PEX25D scenes: capacitance matrices by FEM"
 authors = [{ name = "Martin Köhler", email = "info@martinjankoehler.com" }]
 license = "GPL-3.0-or-later"
@@ -14,8 +14,8 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    "kpex>=0.15.0,<1",
-    "kpex-plugin-gmsh>=0.4.0,<0.5",
+    "kpex>=0.16.3,<1",
+    "kpex-plugin-gmsh>=0.4.1,<0.5",
 ]
 
 [project.urls]
