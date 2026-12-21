@@ -210,10 +210,7 @@ environment with `kpex>=0.12.0` to avoid registering the same exporters twice.
 - `kpex-plugin-gmsh>=0.4.0,<0.5`
 
 PCB export requires `kpex` and `kpex-plugin-gmsh` with `FINITE_REFERENCE`,
-`DIELECTRIC_SLABS` and `DIELECTRIC_SLAB_FOOTPRINTS`. CI pins the matching
-revisions in `.github/workflows/ci.yml`. Publish the core first and the mesh
-plugin second. Before tagging this plugin, replace the sibling source overrides
-with dependencies on those releases.
+`DIELECTRIC_SLABS` and `DIELECTRIC_SLAB_FOOTPRINTS`.
 
 ## Development
 

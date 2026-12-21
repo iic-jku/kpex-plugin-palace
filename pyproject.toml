@@ -38,13 +38,6 @@ include = [
     { path = "scripts/generate_protobuf.py", format = "sdist" },
 ]
 
-# Resolve the coordinated, unreleased packages from sibling checkouts for development.
-# Published wheel metadata uses the version constraints in project.dependencies above.
-# Replace these source overrides with released index packages before tagging this plugin.
-[tool.poetry.dependencies]
-kpex = {path = "../kpex", develop = false}
-kpex-plugin-gmsh = {path = "../kpex-plugin-gmsh", develop = false}
-
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"
 allure-pytest = ">=2.13.5"
