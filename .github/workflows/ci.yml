@@ -141,11 +141,10 @@ jobs:
           exit 1
         fi
 
-    # The tests use the core and gmsh plugin pinned in poetry.lock, so they cannot see a minimum
-    # core version without the API that the plugin imports. The install takes kpex-plugin-gmsh
-    # from PyPI as well. Importing every module also reaches the core API that the entry points
-    # do not import yet.
-    - name: "[🐍] Import plugin with the lowest released core the wheel admits"
+    # The tests use the core and gmsh plugin pinned in poetry.lock, so they cannot see minimum
+    # versions without the API that the plugin imports. Importing every module also reaches the
+    # core API that the entry points do not import yet.
+    - name: "[🐍] Import plugin with the lowest released core and gmsh plugin the wheel admits"
       run: |
         python -m pip install packaging
         python - <<'PY'
@@ -159,12 +158,16 @@ jobs:
         with ZipFile(wheel) as archive:
             (metadata,) = [name for name in archive.namelist() if name.endswith('.dist-info/METADATA')]
             requires = Parser().parsestr(archive.read(metadata).decode('utf-8')).get_all('Requires-Dist')
-        (core,) = [Requirement(r) for r in requires if Requirement(r).name == 'kpex']
-        (lowest,) = [s.version for s in core.specifier if s.operator == '>=']
+        lowest = {}
+        for requirement in map(Requirement, requires):
+            if requirement.name in ('kpex', 'kpex-plugin-gmsh'):
+                (lowest[requirement.name],) = [s.version for s in requirement.specifier if s.operator == '>=']
+        assert len(lowest) == 2, lowest
+        pins = [f'{name}=={version}' for name, version in lowest.items()]
         venv.create('../lowest-core', with_pip=True)
         python = str(Path('../lowest-core/bin/python').resolve())
         subprocess.run([python, '-m', 'pip', 'install', '--only-binary', ':all:',
-                        f'kpex=={lowest}', str(wheel.resolve())], check=True)
+                        *pins, str(wheel.resolve())], check=True)
         subprocess.run([python, '-c', """
         from importlib import import_module
         from importlib.metadata import entry_points
@@ -176,7 +179,7 @@ jobs:
             loaded = [e.load() for e in entry_points(group=group) if e.value.startswith(package.__name__)]
             assert loaded, group
         """], check=True)
-        print(f'Plugin imports with kpex {lowest}')
+        print(f'Plugin imports with {" ".join(pins)}')
         PY
 
     - name: "[🐍] Store dist artifact"
